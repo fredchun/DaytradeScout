@@ -20,6 +20,13 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libgl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 ninja-build
       - run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
       - run: ctest --test-dir build --output-on-failure
+      - name: Test idle badge state logic
+        run: |
+          mkdir -p /tmp/scout-status-test
+          javac -encoding UTF-8 -d /tmp/scout-status-test Android/src/org/fred/daytradescout/ScoutStatus.java tests/ScoutStatusTest.java
+          java -cp /tmp/scout-status-test org.fred.daytradescout.ScoutStatusTest
+      - name: Validate selected app icon
+        run: python3 tools/restore_icon.py
   android:
     needs: core-test
     runs-on: ubuntu-24.04

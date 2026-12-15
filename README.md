@@ -11,3 +11,5 @@ CI runs desktop Qt tests and attempts ARM64 Android packaging. Permanent signing
 Research schema: SQL/schema_v1.sql. Further modules R1.1–R2.0 remain pending.
 
 R1.0 icon / idle overlay revision: uses the selected gold Scout+S artwork as the Android launcher icon and a 48dp semi-transparent floating button. Starts collapsed, tap expands, drag moves, minus collapses, and the diagnostic panel returns to idle after 20 seconds without interaction. Existing expanded layout and scanner/SQL logic unchanged. Real alert-driven expansion remains pending live event integration. Temporary signing remains in effect.
+
+Idle state indicator: dark gold off-session, muted ! when live data/calendar is unverified or stale, gold 待 for verified standby, bright gold 巡 for verified scanning, amber numeric L2 and red numeric L3 (total active count, capped 99+). Verified expiring in-process snapshots only. Live producer not yet connected. Java state tests run in CI.

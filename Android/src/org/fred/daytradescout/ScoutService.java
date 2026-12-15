@@ -8,6 +8,10 @@ import android.widget.Toast;
 public class ScoutService extends Service {
     static final String SHOW="org.fred.daytradescout.SHOW", STOP="org.fred.daytradescout.STOP";
     private FloatingWindow overlay;
+    // Reserved for verified live engine integration; currently no live producer.
+    void publishSnapshot(ScoutStatus.Snapshot snapshot){
+        new Handler(Looper.getMainLooper()).post(()->{if(overlay!=null)overlay.setSnapshot(snapshot);});
+    }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i==null || STOP.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
