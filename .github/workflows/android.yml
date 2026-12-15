@@ -5,6 +5,9 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: scout-r10-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   core-test:
     runs-on: ubuntu-24.04
@@ -20,6 +23,9 @@ jobs:
   android:
     needs: core-test
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -36,27 +42,26 @@ jobs:
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
-          dir: '${{ github.workspace }}/qt'
-          cache: true
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.8.3'
-          host: linux
           target: android
           arch: android_arm64_v8a
-          dir: '${{ github.workspace }}/qt'
           cache: true
-      - name: Build ARM64 APK
+      - name: Configure ARM64 (DaFuGui build pattern)
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build
-          "$GITHUB_WORKSPACE/qt/Qt/6.8.3/android_arm64_v8a/bin/qt-cmake" -S . -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release -DQT_HOST_PATH="$GITHUB_WORKSPACE/qt/Qt/6.8.3/gcc_64" -DANDROID_SDK_ROOT="$ANDROID_HOME" -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125"
-          cmake --build build-android --target apk
+          "$QT_ROOT_DIR/bin/qt-cmake" -S . -B build-android -GNinja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DANDROID_SDK_ROOT="$ANDROID_HOME" \
+            -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125" \
+            -DQT_ANDROID_ABIS=arm64-v8a
+      - name: Compile and package APK
+        run: cmake --build build-android --target DayTradeScout_make_apk --parallel 2
       - name: Sign with fixed key, no temporary fallback
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SIGNING_CERT_SHA256: ${{ secrets.SIGNING_CERT_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
@@ -64,15 +69,64 @@ jobs:
           done
           umask 077
           key="$RUNNER_TEMP/scout.jks"
-          trap 'rm -f "$key"' EXIT
+          trap 'rm -f "$key" "$RUNNER_TEMP/scout-cert.der" "$RUNNER_TEMP/scout-aligned.apk"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key"
-          mapfile -t apks < <(find build-android -type f -name '*.apk')
-          if [ "${#apks[@]}" -ne 1 ]; then echo "::error::Expected exactly one APK"; exit 1; fi
+          keytool -exportcert -keystore "$key" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" -file "$RUNNER_TEMP/scout-cert.der"
+          pin="$(sha256sum "$RUNNER_TEMP/scout-cert.der" | cut -d' ' -f1)"
+          if [ -n "$SIGNING_CERT_SHA256" ]; then
+            test "$pin" = "${SIGNING_CERT_SHA256,,}" || { echo "::error::Signing identity differs from pinned certificate"; exit 1; }
+          fi
+          if gh release view android-r1-0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            previous="$(gh release download android-r1-0 --repo "$GITHUB_REPOSITORY" --pattern signing-cert.sha256 --output -)"
+            test "$previous" = "$pin" || { echo "::error::Published signing identity mismatch"; exit 1; }
+          fi
+          mapfile -t apks < <(find build-android -type f -path '*/outputs/apk/*' -name '*.apk')
+          if [ "${#apks[@]}" -ne 1 ]; then echo "::error::Expected exactly one packaged APK"; exit 1; fi
           mkdir -p dist
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out dist/DayTradeScout-R1.0-arm64.apk "${apks[0]}"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/DayTradeScout-R1.0-arm64.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f -p 4 "${apks[0]}" "$RUNNER_TEMP/scout-aligned.apk"
+          apk=dist/DayTradeScout-R1.0-arm64.apk
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/scout-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/scout-signature.txt"
+          grep -Fx "Signer #1 certificate SHA-256 digest: $pin" "$RUNNER_TEMP/scout-signature.txt"
+          printf '%s\n' "$pin" > dist/signing-cert.sha256
+          "$tools/aapt" dump badging "$apk" | grep "package: name='org.fred.daytradescout'"
+          python3 - <<'PY'
+          import zipfile, pathlib, hashlib, os, json
+          apk = pathlib.Path("dist/DayTradeScout-R1.0-arm64.apk")
+          with zipfile.ZipFile(apk) as z:
+              libs = [n.lower() for n in z.namelist() if n.endswith(".so")]
+              assert any("qt6sql" in n for n in libs), "Qt SQL missing"
+              assert any("qsqlite" in n for n in libs), "QSQLITE driver missing"
+              assert any(n.startswith("lib/arm64-v8a/") for n in libs), "ARM64 missing"
+          info = {"version":"R1.0", "commit":os.environ["GITHUB_SHA"], "apk":apk.name, "sha256":hashlib.sha256(apk.read_bytes()).hexdigest(), "certificate_sha256":pathlib.Path("dist/signing-cert.sha256").read_text().strip()}
+          pathlib.Path("dist/build-info.json").write_text(json.dumps(info,indent=2))
+          PY
+          git archive --format=zip --output=dist/DayTradeScout-R1.0-source.zip HEAD
+          (cd dist && sha256sum DayTradeScout-R1.0-source.zip > DayTradeScout-R1.0-source.sha256)
       - uses: actions/upload-artifact@v4
         with:
           name: DayTradeScout-R1.0-arm64-signed
-          path: dist/DayTradeScout-R1.0-arm64.apk
+          path: dist/
           if-no-files-found: error
+          retention-days: 14
+      - name: Publish R1.0 for phone download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view android-r1-0 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload android-r1-0 dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create android-r1-0 dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "DayTradeScout 當沖偵察機 R1.0" --notes "Core diagnostic build; live feed and Android shared database pending device validation." --prerelease
+          fi
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: scout-build-diagnostics-${{ github.run_number }}
+          path: |
+            build-android/CMakeFiles/CMakeConfigureLog.yaml
+            build-android/android-*-deployment-settings.json
+            build-android/android-build/AndroidManifest.xml
+          if-no-files-found: ignore
