@@ -52,8 +52,34 @@ jobs:
             -DANDROID_SDK_ROOT="$ANDROID_HOME" \
             -DANDROID_NDK_ROOT="$ANDROID_HOME/ndk/26.1.10909125" \
             -DQT_ANDROID_ABIS=arm64-v8a
-      - name: Compile and package APK
-        run: cmake --build build-android --target DayTradeScout_make_apk --parallel 2
+      - name: Restore Gradle dependency cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: scout-gradle-qt683-ubuntu24-${{ hashFiles('CMakeLists.txt', '.github/workflows/android.yml') }}
+          restore-keys: |
+            scout-gradle-qt683-ubuntu24-
+      - name: Compile and package APK with rate-limit backoff
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.workers.max=2' 'org.gradle.parallel=false' >> "$HOME/.gradle/gradle.properties"
+          for attempt in 1 2 3 4; do
+            log="$RUNNER_TEMP/scout-gradle-$attempt.log"
+            if cmake --build build-android --target DayTradeScout_make_apk --parallel 2 2>&1 | tee "$log"; then
+              exit 0
+            fi
+            if ! grep -Eqi 'status code 429|Too Many Requests' "$log" || [ "$attempt" -eq 4 ]; then
+              exit 1
+            fi
+            delay=$((60 * attempt))
+            echo "::warning::Maven rate limit; retrying after ${delay}s"
+            sleep "$delay"
+          done
+          exit 1
       - name: Sign with fixed key, no temporary fallback
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
