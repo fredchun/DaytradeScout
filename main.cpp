@@ -16,7 +16,7 @@ public:
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {
             auto ctx=QNativeInterface::QAndroidApplication::context();
-            if(ctx.isValid()) ctx.callMethod<void>("openScoutOverlay","()V");
+            if(ctx.isValid()) ctx.callMethod<void>("openScoutOverlay");
             return {};
         });
 #endif
@@ -25,7 +25,7 @@ public:
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {
             auto ctx=QNativeInterface::QAndroidApplication::context();
-            if(ctx.isValid()) ctx.callMethod<void>("stopScoutOverlay","()V");
+            if(ctx.isValid()) ctx.callMethod<void>("stopScoutOverlay");
             return {};
         });
 #endif
