@@ -20,6 +20,8 @@
         android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:hardwareAccelerated="true"
         android:label="當沖偵察機"
+        android:icon="@mipmap/scout_icon"
+        android:roundIcon="@mipmap/scout_icon"
         android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
         android:fullBackupOnly="false">

@@ -8,3 +8,5 @@ build*/
 *.aab
 *.pem
 .env
+
+/Android/res/mipmap-nodpi/scout_icon.jpg
