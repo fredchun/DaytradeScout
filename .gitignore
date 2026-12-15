@@ -1,0 +1,10 @@
+build*/
+*.db
+*.db-wal
+*.db-shm
+*.jks
+*.keystore
+*.apk
+*.aab
+*.pem
+.env
