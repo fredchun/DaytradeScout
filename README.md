@@ -6,6 +6,6 @@ R1.0 foundation: independent schema, read-only explicitly mapped watchlist, 120-
 
 Shared database: supply actual accessible path and four verified column/table identifiers to SharedWatchlist. Never copy or write back to the source. The DB is app-private and survives normal same-signature APK updates; uninstall/clear-data protection and external backup are not yet implemented.
 
-CI runs desktop Qt tests and attempts ARM64 Android packaging. Signing requires KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD; no unsigned or temporary-key APK is distributed. Do not commit keys, databases, actual watchlists or evidence.
+CI runs desktop Qt tests and attempts ARM64 Android packaging. Permanent signing uses SCOUT_SIGNING_BUNDLE or KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD. With no secrets configured, CI publishes a separately labeled test APK signed by a new temporary key per run. The private test key is not cached or committed to this public repository. Test releases are separate from permanent releases; upgrading across different certificates may require uninstalling, which removes app-private data. Use test builds only for diagnostic testing. Do not commit keys, databases, actual watchlists or evidence.
 
 Research schema: SQL/schema_v1.sql. Further modules R1.1–R2.0 remain pending.
