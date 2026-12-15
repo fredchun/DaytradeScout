@@ -11,6 +11,7 @@ import android.widget.*;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.TimeZone;
 
 final class FloatingWindow {
     private final Context context;
@@ -31,7 +32,11 @@ final class FloatingWindow {
     private final Runnable ticker=new Runnable(){public void run(){
         if(!attached)return;
         refreshStatus();
-        if(!collapsed)clock.setText(new SimpleDateFormat("HH:mm:ss",Locale.TAIWAN).format(new Date()));
+        if(!collapsed){
+            SimpleDateFormat taipeiClock=new SimpleDateFormat("HH:mm:ss",Locale.TAIWAN);
+            taipeiClock.setTimeZone(TimeZone.getTimeZone("Asia/Taipei"));
+            clock.setText(taipeiClock.format(new Date()));
+        }
         handler.postDelayed(this,collapsed?5000:1000);
     }};
     FloatingWindow(Context c,Runnable s){context=c;stop=s;wm=(WindowManager)c.getSystemService(Context.WINDOW_SERVICE);}
