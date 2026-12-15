@@ -1,18 +1,28 @@
 import QtQuick
 import QtQuick.Window
 Window {
-    width: 380; height: 240; visible: true; color: "#141414"
+    width: 360; height: 230; visible: true; color: "#141414"
     title: "當沖偵察機 R1.0"
+    Component.onCompleted: if (Qt.platform.os === "android") Qt.callLater(function() { overlayBridge.openOverlay() })
     Rectangle {
-        anchors.fill: parent; anchors.margins: 8
+        anchors.fill: parent; anchors.margins: 10
         color: "#181818"; border.color: "#c8a56a"; radius: 5
         Column {
-            anchors.fill: parent; anchors.margins: 12; spacing: 8
-            Text { text: "當沖偵察機｜R1.0 核心測試"; color: "#e7c98d"; font.pixelSize: 17 }
+            anchors.centerIn: parent; width: parent.width - 24; spacing: 12
+            Text { text: "當沖偵察機｜浮窗啟動器"; color: "#e7c98d"; font.pixelSize: 18; width: parent.width; wrapMode: Text.Wrap }
             Text { text: dbStatus; color: "#f1e5d2"; font.pixelSize: 13; width: parent.width; wrapMode: Text.Wrap }
-            Text { text: "待核：共用SQL、即時行情、交易日曆"; color: "#f1e5d2"; font.pixelSize: 13; width: parent.width; wrapMode: Text.Wrap }
-            Text { text: "巡邏未啟動｜無警報｜不繪製未發生行情"; color: "#e7c98d"; font.pixelSize: 13; width: parent.width; wrapMode: Text.Wrap }
-            Text { text: dbPath; color: "#aaa"; font.pixelSize: 11; width: parent.width; wrapMode: Text.WrapAnywhere }
+            Text { text: "R1.0 浮窗實測｜行情待接通"; color: "#c8a56a"; font.pixelSize: 13 }
+            Rectangle {
+                width: parent.width; height: 44; radius: 4; color: "#30271e"; border.color: "#c8a56a"
+                Text { anchors.centerIn: parent; text: "開啟浮動小雷達"; color: "#efd39b"; font.pixelSize: 17 }
+                MouseArea { anchors.fill: parent; enabled: Qt.platform.os === "android"; onClicked: overlayBridge.openOverlay() }
+            }
+            Rectangle {
+                width: parent.width; height: 36; radius: 4; color: "#1e1e1e"; border.color: "#826f4d"
+                Text { anchors.centerIn: parent; text: "關閉浮窗"; color: "#e7c98d"; font.pixelSize: 14 }
+                MouseArea { anchors.fill: parent; enabled: Qt.platform.os === "android"; onClicked: overlayBridge.stopOverlay() }
+            }
+            Text { text: "首次須允許顯示在其他應用程式上層。"; color: "#aaa"; font.pixelSize: 12; width: parent.width; wrapMode: Text.Wrap }
         }
     }
 }

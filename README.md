@@ -2,7 +2,7 @@
 
 Independent Qt 6.8.3 / C++17 / QML Android application. Research only; no automatic orders or invented signals.
 
-R1.0 foundation: independent schema, read-only explicitly mapped watchlist, 120-second non-reentrant scheduler, volume screening, scan audit, startup watermark and offline tests. Real quote adapters and Android cross-app file access remain unverified; no live patrol is enabled without a validated provider and trading calendar. No mock quote is displayed as live. The screen is a diagnostic status page, not the R1.3 overlay.
+R1.0 foundation: independent schema, read-only explicitly mapped watchlist, 120-second non-reentrant scheduler, volume screening, scan audit, startup watermark and offline tests. Real quote adapters and Android cross-app file access remain unverified; no live patrol is enabled without a validated provider and trading calendar. No mock quote is displayed as live. Android overlay smoke test advanced into R1.0: Qt launcher opens a native system overlay service after user permission; compact gold border, drag/minimize/close, opacity and external app launch. It shows no invented quotes. Live scanner, DOM, evidence generation, history and settings remain pending. Android 16 behavior requires device testing.
 
 Shared database: supply actual accessible path and four verified column/table identifiers to SharedWatchlist. Never copy or write back to the source. The DB is app-private and survives normal same-signature APK updates; uninstall/clear-data protection and external backup are not yet implemented.
 
