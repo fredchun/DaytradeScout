@@ -82,6 +82,7 @@ jobs:
           exit 1
       - name: Sign with fixed key, no temporary fallback
         env:
+          SCOUT_SIGNING_BUNDLE: ${{ secrets.SCOUT_SIGNING_BUNDLE }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -90,15 +91,38 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!var}" ]; then echo "::error::Required fixed signing secret missing: $var"; exit 1; fi
-          done
           umask 077
+          if [ -n "$SCOUT_SIGNING_BUNDLE" ]; then
+            bundle="$RUNNER_TEMP/scout-signing-fields"
+            trap 'rm -f "$bundle"' EXIT
+            python3 - <<'PY' > "$bundle"
+          import json, os, sys
+          keys = ("KEYSTORE_BASE64", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")
+          try:
+              obj = json.loads(os.environ["SCOUT_SIGNING_BUNDLE"])
+              values = [obj[k] for k in keys]
+              if any(not isinstance(v, str) or not v or "\n" in v or "\r" in v for v in values):
+                  raise ValueError()
+          except Exception:
+              sys.exit("Invalid SCOUT_SIGNING_BUNDLE")
+          print("\n".join(values))
+          PY
+            mapfile -t fields < "$bundle"
+            rm -f "$bundle"
+            test "${#fields[@]}" -eq 4
+            export KEYSTORE_BASE64="${fields[0]}" KEYSTORE_PASSWORD="${fields[1]}" KEY_ALIAS="${fields[2]}" KEY_PASSWORD="${fields[3]}"
+            for val in "${fields[@]}"; do echo "::add-mask::$val"; done
+            unset fields val SCOUT_SIGNING_BUNDLE
+          fi
+          for var in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var}" ]; then echo "::error::Set SCOUT_SIGNING_BUNDLE or required fixed signing secrets"; exit 1; fi
+          done
           key="$RUNNER_TEMP/scout.jks"
           trap 'rm -f "$key" "$RUNNER_TEMP/scout-cert.der" "$RUNNER_TEMP/scout-aligned.apk"' EXIT
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$key"
           keytool -exportcert -keystore "$key" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" -file "$RUNNER_TEMP/scout-cert.der"
           pin="$(sha256sum "$RUNNER_TEMP/scout-cert.der" | cut -d' ' -f1)"
+          test "$pin" = "6afcde53b632568fcb3a3c520765457bf05ba8d2e679c6e77f8cfb9b4fec2dcf" || { echo "::error::DayTradeScout permanent signing certificate mismatch"; exit 1; }
           if [ -n "$SIGNING_CERT_SHA256" ]; then
             test "$pin" = "${SIGNING_CERT_SHA256,,}" || { echo "::error::Signing identity differs from pinned certificate"; exit 1; }
           fi
