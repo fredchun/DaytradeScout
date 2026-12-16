@@ -120,6 +120,10 @@ public final class HistoryActivity extends Activity {
             db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");refresh(getIntent().getLongExtra("event_id",-1));
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
     }
+    @Override protected void onNewIntent(Intent i){
+        super.onNewIntent(i);setIntent(i);
+        if(db!=null)try{refresh(i.getLongExtra("event_id",-1));}catch(Exception e){message("讀取失敗："+e.getMessage());}
+    }
     private void message(String s){status.setText(s);}
     private void refresh(long selected)throws Exception{
         loading=true;events.clear();ArrayList<String> names=new ArrayList<>();int pos=0;

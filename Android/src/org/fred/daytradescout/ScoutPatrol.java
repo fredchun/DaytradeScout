@@ -282,7 +282,7 @@ final class ScoutPatrol implements AutoCloseable {
             int direction=angle>0?1:-1;double remaining=room(q,direction);
             if(remaining<2)continue;
             x.turnTime=z+60;
-            x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
+            x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("stock_name",q.member.name).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
             x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
             // Save and notify immediately in the worker, without waiting for other symbols or MSO-V.
             long eventId=storeTurn(x);boolean saved=eventId>0;x.turnSaved=saved;
