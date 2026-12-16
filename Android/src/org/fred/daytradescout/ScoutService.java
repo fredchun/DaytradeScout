@@ -29,7 +29,7 @@ public class ScoutService extends Service {
             nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"結束確認",stop);
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
-            if(overlay==null){overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
+            if(overlay==null){try(android.database.sqlite.SQLiteDatabase db=ScoutPatrol.openHistory(this)){}overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
             if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
                 @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified);}

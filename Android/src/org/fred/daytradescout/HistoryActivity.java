@@ -113,11 +113,7 @@ public final class HistoryActivity extends Activity {
         chart=new Chart();root.addView(chart,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);add(bottom,button("前日回放",this::replay),1);add(bottom,button("30分 / 全日",()->{whole=!whole;chart.invalidate();}),1);add(bottom,button("清游標",()->{cursor=null;chart.invalidate();}),1);add(bottom,button("CSV 匯出",this::export),1);root.addView(bottom);
         status=label("本機資料庫｜量暫按股÷1000",12);status.setMinHeight(dp(37));status.setMaxLines(3);root.addView(status,new LinearLayout.LayoutParams(-1,-2));setContentView(root);
-        try{db=openOrCreateDatabase("history_lab.sqlite3",MODE_PRIVATE,null);db.execSQL("PRAGMA foreign_keys=ON");
-            db.execSQL("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,symbol TEXT NOT NULL,event_ts INTEGER NOT NULL,created_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
-            db.execSQL("CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL REFERENCES events(id),created_ts INTEGER NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL)");
-            db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");
-            db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");refresh(getIntent().getLongExtra("event_id",-1));
+        try{db=ScoutPatrol.openHistory(this);refresh(getIntent().getLongExtra("event_id",-1));
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
     }
     @Override protected void onNewIntent(Intent i){

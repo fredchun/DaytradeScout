@@ -327,8 +327,10 @@ final class ScoutPatrol implements AutoCloseable {
         x.reason="已精查｜MSO-V供研究，不作分級提示"+ageNote;
         return x;
     }
-    private SQLiteDatabase history()throws Exception{
+    private SQLiteDatabase history()throws Exception{return openHistory(context);}
+    static SQLiteDatabase openHistory(Context context){
         SQLiteDatabase db=context.openOrCreateDatabase("history_lab.sqlite3",Context.MODE_PRIVATE,null);
+        try{
         db.execSQL("PRAGMA foreign_keys=ON");
         db.execSQL("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,symbol TEXT NOT NULL,event_ts INTEGER NOT NULL,created_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL REFERENCES events(id),created_ts INTEGER NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL)");
@@ -337,6 +339,7 @@ final class ScoutPatrol implements AutoCloseable {
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_keys(key TEXT PRIMARY KEY,event_id INTEGER NOT NULL REFERENCES events(id))");
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_audit(id INTEGER PRIMARY KEY,started_ts INTEGER NOT NULL,finished_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
         return db;
+        }catch(RuntimeException ex){db.close();throw ex;}
     }
     private synchronized long storeTurn(Check x)throws Exception{
         if(x.turnOriginal==null||x.turnTime<=0)return -1;
