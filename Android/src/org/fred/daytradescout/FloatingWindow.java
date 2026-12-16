@@ -96,7 +96,7 @@ final class FloatingWindow {
         LinearLayout footer=new LinearLayout(context);
         footer.addView(control("三竹",this::launchMtk),new LinearLayout.LayoutParams(0,dp(32),1));
         footer.addView(control("Yahoo",this::launchYahoo),new LinearLayout.LayoutParams(0,dp(32),1));
-        footer.addView(control("歷史",()->Toast.makeText(context,"回溯功能尚未接通",Toast.LENGTH_SHORT).show()),new LinearLayout.LayoutParams(0,dp(32),1));
+        footer.addView(control("歷史",this::launchHistory),new LinearLayout.LayoutParams(0,dp(32),1));
         footer.addView(control("透明度",this::cycleOpacity),new LinearLayout.LayoutParams(0,dp(32),1));
         body.addView(footer);root.addView(body);
         int screen=context.getResources().getDisplayMetrics().widthPixels;
@@ -188,6 +188,10 @@ final class FloatingWindow {
             if(i==null){Toast.makeText(context,"未找到三竹 App",Toast.LENGTH_SHORT).show();return;}
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);context.startActivity(i);
         }catch(Exception e){Toast.makeText(context,"無法開啟三竹",Toast.LENGTH_SHORT).show();}
+    }
+    private void launchHistory(){
+        try{setCollapsed(true);context.startActivity(new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
     }
     private void launchYahoo(){
         try{context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tw.stock.yahoo.com/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
