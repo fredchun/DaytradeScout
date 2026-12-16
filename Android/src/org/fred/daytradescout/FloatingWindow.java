@@ -19,7 +19,7 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,statusView,summaryView,marketView;
+    private TextView clock,mini,badgeView,statusView,summaryView,marketView,sourceView;
     private String patrolSummary,patrolMarket,patrolStatus;
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
@@ -93,6 +93,7 @@ final class FloatingWindow {
         summaryView=text("龍頭 —｜達量 —｜例外 —｜警報 0",12,pale);
         summaryView.setPadding(0,dp(3),0,dp(3));body.addView(summaryView);
         marketView=text("加權 —｜櫃買 —",12,pale);body.addView(marketView);
+        sourceView=control("成交量："+ScoutPatrol.selectedSource(context)+" ⇄",this::toggleVolumeSource);body.addView(sourceView,new LinearLayout.LayoutParams(-1,dp(28)));
         statusView=text(current.label(),12,gold);statusView.setPadding(0,dp(7),0,dp(7));body.addView(statusView);
         LinearLayout footer=new LinearLayout(context);
         footer.addView(control("三竹",this::launchMtk),new LinearLayout.LayoutParams(0,dp(32),1));
@@ -186,6 +187,7 @@ final class FloatingWindow {
         if(patrolMarket!=null)marketView.setText(patrolMarket);
         background();
     }
+    private void toggleVolumeSource(){String next="PChome".equals(ScoutPatrol.selectedSource(context))?"Yahoo":"PChome";ScoutPatrol.setSelectedSource(context,next);sourceView.setText("成交量："+next+" ⇄");Toast.makeText(context,"下輪採用 "+next+" 成交量，不混用來源",Toast.LENGTH_SHORT).show();}
     private void cycleOpacity(){opacity=opacity==208?160:opacity==160?240:208;background();}
     private void launchMtk(){
         try{

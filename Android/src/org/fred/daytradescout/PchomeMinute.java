@@ -80,6 +80,26 @@ final class PchomeMinute {
         if(best==null||scaleAmbiguous)throw new IOException("PChome/Yahoo成交時間、價格或量未核合");
         return new Match(best.scale,modeAmbiguous?-1:best.mode,best.count,best.yahooLots,best.rawSum);
     }
+    // A dated, varying sequence of Yahoo prices can verify price context independently of unit matching.
+    // A price-only match does NOT validate raw PChome quantities.
+    static Match verifyPrice(List<Tick> ticks,List<Sample> samples,int receiptSecond)throws IOException{
+        if(ticks.isEmpty()||samples.isEmpty())throw new IOException("無成交可核");
+        int latest=ticks.get(ticks.size()-1).second,first=ticks.get(0).second;
+        if(receiptSecond<latest||receiptSecond-latest>120)throw new IOException("PChome最新成交過期 "+(receiptSecond-latest)+"秒");
+        Match best=null;boolean ambiguous=false;
+        for(int mode=0;mode<3;mode++){
+            HashMap<Integer,Integer> prices=new HashMap<>();for(Tick t:ticks)prices.put(bucket(t.second,mode),t.price);
+            int count=0,bad=0;HashSet<Integer> distinct=new HashSet<>();
+            for(Sample s:samples){
+                if(s.second%5!=0||s.second<first+5||s.second>latest-5||receiptSecond-s.second>150)continue;
+                Integer b=prices.get(s.second);if(b==null||b!=s.price){bad++;continue;}count++;distinct.add(s.price);
+            }
+            if(bad!=0||count<3||distinct.size()<2)continue;
+            if(best==null||count>best.count){best=new Match(0,mode,count,0,0);ambiguous=false;}else if(count==best.count)ambiguous=true;
+        }
+        if(best==null)throw new IOException("PChome交易日期／價格待核");
+        return new Match(0,ambiguous?-1:best.mode,best.count,0,0);
+    }
     static Long yahooMinute(Map<Integer,Sample> samples,int minute,int mode){
         if(mode!=0&&mode!=1)return null;long sum=0;
         for(int j=0;j<12;j++){Sample s=samples.get(minute*60+5*j+(mode==1?5:0));if(s==null)return null;sum+=s.lots;}
