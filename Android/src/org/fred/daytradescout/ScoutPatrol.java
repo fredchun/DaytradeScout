@@ -303,7 +303,7 @@ final class ScoutPatrol implements AutoCloseable {
         JSONObject cur=m.get(mt),prev=m.get(mt-300),prev2=m.get(mt-600);
         double marketRef=HistoryActivity.previous(market.bars,d);
         if(!Double.isFinite(marketRef)||marketRef<=0||prev==null){x.reason="MARKET_BASELINE_OR_NODES_MISSING";return x;}
-        double first=prev2==null&&minute(mt-300)==540?prev.optDouble("o",Double.NaN):prev2==null?Double.NaN:close(prev2);
+        double first=prev2==null&&minute(mt-300)==540&&!prev.has("mis_previous_close")?prev.optDouble("o",Double.NaN):prev2==null?Double.NaN:close(prev2);
         double a=(close(prev)-first)/marketRef*100,b=(close(cur)-close(prev))/marketRef*100;
         int ml=ScoutRules.angleLevel(a,b),dir=b>0?1:-1;
         if(!Double.isFinite(a)||!Double.isFinite(b)){x.reason="5分K缺相鄰節點";return x;}
@@ -325,6 +325,7 @@ final class ScoutPatrol implements AutoCloseable {
         double m1=dir*(close(k)-close(k1))/atr,m3=dir*(close(k)-close(k3))/atr,va=v1/v0,rs=dir*((close(at)-close(at5))/q.ref-(close(cur)-close(prev))/marketRef)*100;
         boolean bb=bbCondition(s,last,dir);x.analysed=true;x.dir=dir;
         x.metrics=new JSONObject().put("market_angle",ScoutRules.angle(a,b)).put("previous_segment_pp",a).put("current_segment_pp",b).put("confirmed_ts",confirmed).put("stock_last_closed_ts",last+60).put("move1_atr",m1).put("move3_atr",m3).put("atr",atr).put("va5",va).put("delta_rs5_pp",rs).put("room_pp",rr).put("bb",bb).put("direction",dir).put("threshold_lots",threshold).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask).put("volume_source",source).put("v5_lots",v1/1000).put("previous_v5_lots",v0/1000);
+        if(cur.has("market_amount_yi"))x.metrics.put("market_amount_yi",cur.getDouble("market_amount_yi"));if(cur.has("market_cumulative_yi"))x.metrics.put("market_cumulative_yi",cur.getDouble("market_cumulative_yi"));if(cur.has("market_amount_yi")&&prev.has("market_amount_yi")&&prev.optDouble("market_amount_yi")>0)x.metrics.put("market_amount_ratio",cur.getDouble("market_amount_yi")/prev.getDouble("market_amount_yi"));
         x.metrics.put("stock_age_sec",cut-last-60).put("market_age_sec",cut-confirmed).put("startup_watermark",watermark).put("market_context_fresh",newAlert).put("market_attack",marketAttack);
         x.reason="已精查｜MSO-V供研究，不作分級提示"+ageNote;
         return x;

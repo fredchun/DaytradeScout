@@ -61,12 +61,16 @@ public final class HistoryActivity extends Activity {
             if(w.size()==20){double sum=0;for(double v:w)sum+=v;double m=sum/20,s=0;for(double v:w)s+=(v-m)*(v-m);s=Math.sqrt(s/20);x.put("mid",m).put("upper",m+2*s).put("lower",m-2*s);}out.put(x);}
         return out;
     }
-    static double previous(JSONArray a,String d){double v=Double.NaN;for(JSONObject b:rows(a))if(day(time(b)).compareTo(d)<0)v=num(b,"c");return v;}
+    static double previous(JSONArray a,String d){double v=Double.NaN;for(JSONObject b:rows(a)){if(day(time(b)).equals(d)&&b.has("mis_previous_close"))return num(b,"mis_previous_close");if(day(time(b)).compareTo(d)<0)v=num(b,"c");}return v;}
     private static String normalized(String s){s=s.trim().toUpperCase(Locale.ROOT);if(s.matches("[0-9]{4,6}"))s+=".TW";if(!s.matches("[0-9]{4,6}(\\.TW|\\.TWO)"))throw new IllegalArgumentException("請輸入股票代號（上市.TW／上櫃.TWO）");return s;}
     private static String lots(double v){return Double.isFinite(v)?String.format(Locale.TAIWAN,"%,.1f",v/1000).replaceFirst("\\.0$",""):"待核";}
     private static String price(double v){return String.format(Locale.TAIWAN,"%.2f",v);}
     static final class Feed {JSONArray bars;String url;long received;JSONObject evidence;Feed(JSONArray b,String u,long t){bars=b;url=u;received=t;}}
     static Feed fetch(String sym,String interval)throws Exception{
+        if(interval.equals("5m")&&(sym.equals("^TWII")||sym.equals("^TWOII")))return fetchMisIndex(sym);
+        return fetchYahoo(sym,interval);
+    }
+    private static Feed fetchYahoo(String sym,String interval)throws Exception{
         String last="";int sec=interval.equals("5m")?300:60;
         for(String host:new String[]{"query1.finance.yahoo.com","query2.finance.yahoo.com"}){
             String url="https://"+host+"/v8/finance/chart/"+URLEncoder.encode(sym,"UTF-8")+"?range=5d&interval="+interval+"&includePrePost=false";
@@ -93,12 +97,77 @@ public final class HistoryActivity extends Activity {
             }catch(Exception ex){last=host+" "+ex.getMessage();if(last.contains("429"))break;}finally{if(cn!=null)cn.disconnect();}
         }throw new IOException(last);
     }
+
+    // Same official MIS source verified on both markets by R8 phone diagnostic.
+    // End-labelled minute observations; no synthetic open or final 13:30 point.
+    private static JSONObject misJson(String url)throws Exception{
+        HttpURLConnection cn=(HttpURLConnection)new URL(url).openConnection();
+        try{
+            cn.setInstanceFollowRedirects(false);cn.setConnectTimeout(6000);cn.setReadTimeout(8000);
+            cn.setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36");
+            cn.setRequestProperty("Referer","https://mis.twse.com.tw/stock/index.jsp");
+            cn.setRequestProperty("Accept","application/json");cn.setRequestProperty("Cache-Control","no-cache");
+            int status=cn.getResponseCode();if(status!=200)throw new IOException("MIS HTTP "+status);
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            try(InputStream in=cn.getInputStream()){byte[] buf=new byte[4096];int n;while((n=in.read(buf))!=-1){bytes.write(buf,0,n);if(bytes.size()>1048576)throw new IOException("MIS response too large");}}
+            return new JSONObject(bytes.toString("UTF-8"));
+        }finally{cn.disconnect();}
+    }
+    static Feed fetchMisIndex(String sym)throws Exception{
+        String ex=sym.equals("^TWII")?"tse":"otc",code=ex.equals("tse")?"t00":"o00";
+        String base="https://mis.twse.com.tw/stock/api/";
+        String quoteUrl=base+"getStockInfo.jsp?ex_ch="+ex+"_"+code+".tw&json=1&delay=0&_="+System.currentTimeMillis();
+        JSONArray quotes=misJson(quoteUrl).getJSONArray("msgArray");JSONObject q=null;
+        for(JSONObject item:rows(quotes))if(ex.equals(item.optString("ex"))&&code.equals(item.optString("c"))){q=item;break;}
+        if(q==null)throw new IOException("MIS index identity");
+        LocalDate date=LocalDate.parse(q.getString("d"),DateTimeFormatter.BASIC_ISO_DATE);
+        long quoteTime=date.atTime(LocalTime.parse(q.getString("t"))).atZone(TW).toEpochSecond();
+        double ref=Double.parseDouble(q.getString("y").replace(",","")),last=Double.parseDouble(q.getString("z").replace(",",""));
+        if(!Double.isFinite(ref)||ref<=0||!Double.isFinite(last)||last<=0)throw new IOException("MIS index price/reference");
+        String url=base+"getChartOhlcStatis.jsp?ex="+ex+"&ch="+code+".tw&fqy=1&_="+System.currentTimeMillis();
+        JSONObject chart=misJson(url);long received=now();String d=date.toString();long op=open(d),end=op+16200;
+        JSONObject stats=chart.getJSONObject("staticObj");
+        if(!date.equals(dt(received).toLocalDate())||quoteTime>received||quoteTime<op||!stats.optString("key").equals(ex+"_"+date.format(DateTimeFormatter.BASIC_ISO_DATE))||!chart.optString("ch").equals(code+".tw")||!chart.optString("rtmessage").equals("OK"))throw new IOException("MIS market/date/time mismatch");
+        JSONArray raw=chart.getJSONArray("ohlcArray");TreeMap<Long,JSONObject> minutes=new TreeMap<>();JSONObject closing=null;
+        double totalS=0;int amountRows=0;
+        for(JSONObject r:rows(raw)){
+            long ms=r.optLong("t",-1);if(ms<0||ms%60000!=0)continue;long t=ms/1000;
+            double c=r.optDouble("c",Double.NaN),s=r.optDouble("s",Double.NaN);
+            if(!Double.isFinite(c)||c<=0||!day(t).equals(d)||t>received||t>quoteTime)continue;
+            if(t> end && t<=end+300 && !r.has("ts") && Math.abs(c-last)<0.00001 && t==quoteTime){
+                if(closing!=null)throw new IOException("Duplicate MIS closing row");
+                closing=new JSONObject(r.toString());if(Double.isFinite(s)&&s>=0){totalS+=s;amountRows++;}continue;
+            }
+            if(t<=op||t>end||!r.optString("ts").equals(dt(t).format(DateTimeFormatter.ofPattern("HHmmss"))))continue;
+            if(minutes.put(t,r)!=null)throw new IOException("Duplicate MIS minute");
+            if(Double.isFinite(s)&&s>=0){totalS+=s;amountRows++;}
+        }
+        JSONArray bars=new JSONArray();double running=0;boolean cumulative=true;
+        for(long t=op+300;t<=Math.min(end,Math.min(received,quoteTime));t+=300){
+            JSONObject tail=minutes.get(t);double amount=0,hi=Double.NEGATIVE_INFINITY,lo=Double.POSITIVE_INFINITY,first=Double.NaN;boolean complete=true,amountComplete=true;
+            for(long k=t-240;k<=t;k+=60){JSONObject r=minutes.get(k);if(r==null){complete=false;amountComplete=false;continue;}double c=r.getDouble("c"),s=r.optDouble("s",Double.NaN);if(!Double.isFinite(first))first=c;hi=Math.max(hi,c);lo=Math.min(lo,c);if(!Double.isFinite(s)||s<0)amountComplete=false;else amount+=s;}
+            if(!amountComplete)cumulative=false;else running+=amount;
+            if(tail==null||!complete)continue;
+            JSONObject row=bar(t-300,first,hi,lo,tail.getDouble("c"),0).put("mis_previous_close",ref).put("market_source","MIS minute close samples").put("market_node_ts",t).put("market_ohlc_kind","sampled_minute_closes_not_exchange_ohlc");
+            if(amountComplete)row.put("market_amount_twd",amount*1000000).put("market_amount_yi",amount/100);
+            if(cumulative)row.put("market_cumulative_yi",running/100);
+            bars.put(row);
+        }
+        if(bars.length()==0)throw new IOException("MIS no complete 5-minute nodes");
+        Feed f=new Feed(bars,url,received);
+        JSONObject evidence=new JSONObject().put("source","TWSE MIS").put("quote_url",quoteUrl).put("quote_ts",quoteTime).put("quote_price",last).put("previous_close",ref).put("raw_count",raw.length()).put("accepted_minute_count",minutes.size()).put("amount_unit","s million TWD; R8 2026-12-16 full-session reconciliation").put("amount_rows",amountRows);
+        if(closing!=null)evidence.put("closing_observation",closing);
+        double tz=stats.optDouble("tz",Double.NaN);
+        if(Double.isFinite(tz)&&tz>0)evidence.put("official_amount_twd",tz).put("accepted_amount_twd",totalS*1000000).put("amount_ratio",totalS*1000000/tz);
+        f.evidence=evidence;return f;
+    }
+
     static JSONObject payload(JSONArray stock,JSONArray market,Feed s,Feed m,String d,String label)throws JSONException{
         JSONObject p=new JSONObject().put("stock",stock).put("market",market).put("source",label)
             .put("source_url",s==null?"":s.url).put("market_url",m==null?"":m.url)
             .put("fetched_ts",s==null?now():s.received).put("market_fetched_ts",m==null?now():m.received);
         if(s!=null){double v=previous(s.bars,d);if(Double.isFinite(v))p.put("baseline",v);if(s.evidence!=null)p.put("trade_evidence",s.evidence);}
-        if(m!=null){double v=previous(m.bars,d);if(Double.isFinite(v))p.put("market_baseline",v);}
+        if(m!=null){double v=previous(m.bars,d);if(Double.isFinite(v))p.put("market_baseline",v);if(m.evidence!=null)p.put("market_evidence",m.evidence);}
         return p;
     }
     private static class Event{long id,cut;String kind,symbol,source="";JSONObject original,external;}
@@ -273,7 +342,7 @@ public final class HistoryActivity extends Activity {
             JSONArray market=m==null?new JSONArray():slice(m.bars,d,cut,300);
             Result a=new Result();a.kind="REPLAY";a.symbol=sym;a.cut=cut;
             a.original=payload(stock,market,s,m,d,"Yahoo retrospective today").put("market_error",error);
-            a.external=payload(stock,market,s,m,d,"Yahoo retrospective today");a.source="Yahoo 今日回放";
+            a.external=payload(stock,market,s,m,d,"Yahoo retrospective today");a.source="Yahoo 個股 / MIS 大盤 今日回放";
             a.message="今日真實行情｜事後回放，非盤中警報"+(market.length()==0?"｜大盤待核":"");return a;});
         whole=true;
     }
@@ -293,7 +362,7 @@ public final class HistoryActivity extends Activity {
     }
     private void replay(){
         String sym=input();if(sym==null)return;
-        run(()->{Feed m=fetch("^TWII","5m"),s=fetch(sym,"1m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))if(day(time(b)).compareTo(day(m.received))<0)dates.add(day(time(b)));if(dates.isEmpty())throw new IOException("沒有前一交易日");
+        run(()->{Feed m=fetchYahoo(sym.endsWith(".TWO")?"^TWOII":"^TWII","5m"),s=fetch(sym,"1m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))if(day(time(b)).compareTo(day(m.received))<0)dates.add(day(time(b)));if(dates.isEmpty())throw new IOException("沒有前一交易日");
             String d=dates.last();long cut=open(d)+1110;JSONArray all=bands(s.bars),original=slice(all,d,cut,60),market=slice(m.bars,d,cut,300);
             if(original.length()==0||market.length()==0)throw new IOException("前日資料不足");
             Result a=new Result();a.kind="REPLAY";a.symbol=sym;a.cut=cut;a.original=payload(original,market,s,m,d,"Yahoo retrospective");a.external=payload(slice(all,d,s.received,60),slice(m.bars,d,m.received,300),s,m,d,"Yahoo replay");a.source="Yahoo replay";a.message="前日真實分K回放｜事後重建，不是當時警報";return a;});
@@ -302,9 +371,9 @@ public final class HistoryActivity extends Activity {
         if(event==null){todayReplay();return;}if(event.kind.equals("DEMO")){message("模擬不能用真實行情核實");return;}
         final long id=event.id;final String d=day(event.cut),sym=event.symbol;
         if(LocalDate.parse(d).isBefore(dt(now()).toLocalDate().minusDays(7))){message("超出近期查詢範圍，保留已存資料");return;}
-        run(()->{Feed m=fetch(sym.endsWith(".TWO")?"^TWOII":"^TWII","5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
+        run(()->{String ix=sym.endsWith(".TWO")?"^TWOII":"^TWII";Feed m=d.equals(day(now()))?fetch(ix,"5m"):fetchYahoo(ix,"5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
             Feed s=fetch(sym,"1m");JSONArray stock=slice(bands(s.bars),d,s.received,60),market=slice(m.bars,d,m.received,300);if(stock.length()==0||market.length()==0)throw new IOException("指定日期資料不足");
-            Result a=new Result();a.id=id;a.source="Yahoo";a.external=payload(stock,market,s,m,d,"Yahoo");a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";return a;});
+            Result a=new Result();a.id=id;a.source=d.equals(day(now()))?"Yahoo 個股 / MIS 大盤":"Yahoo 歷史";a.external=payload(stock,market,s,m,d,a.source);a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";return a;});
     }
     private void demo(){
         if(busy||db==null)return;
@@ -335,11 +404,11 @@ public final class HistoryActivity extends Activity {
     private static String csv(String s){return "\""+s.replace("\"","\"\"")+"\"";}
     private void export(){
         if(event==null){message("先選歷史");return;}
-        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty\n");
+        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty,market_node_time,market_amount_yi,market_cumulative_yi\n");
         for(int i=0;i<2;i++){JSONObject p=i==0?event.original:event.external;if(p==null)continue;
             for(String series:new String[]{"stock","market"})for(JSONObject x:rows(arr(p,series))){
                 b.append(event.id).append(',').append(csv(event.kind)).append(',').append(csv(event.symbol)).append(',').append(csv(stamp(event.cut))).append(',').append(csv((i==0?"original":"external")+"_"+series)).append(',').append(csv(p.optString("source",i==0?event.kind:event.source))).append(',').append(csv(p.optString(series.equals("stock")?"source_url":"market_url"))).append(',').append(csv(stamp(p.optLong(series.equals("stock")?"fetched_ts":"market_fetched_ts",event.cut)))).append(',').append(csv(stamp(time(x))));
-                for(String k:new String[]{"o","h","l","c","v"})b.append(',').append(x.optString(k,""));b.append(',').append(series.equals("stock")&&Double.isFinite(num(x,"v"))?Double.toString(num(x,"v")/1000):"");for(String k:new String[]{"mid","upper","lower"})b.append(',').append(x.optString(k,""));b.append(',').append(csv(x.optString("volume_source",p.optString("source","")))).append(',').append(x.optString("volume_verified","")).append(',').append(x.optString("pchome_raw_qty",""));b.append('\n');
+                for(String k:new String[]{"o","h","l","c","v"})b.append(',').append(x.optString(k,""));b.append(',').append(series.equals("stock")&&Double.isFinite(num(x,"v"))?Double.toString(num(x,"v")/1000):"");for(String k:new String[]{"mid","upper","lower"})b.append(',').append(x.optString(k,""));b.append(',').append(csv(x.optString("volume_source",p.optString("source","")))).append(',').append(x.optString("volume_verified","")).append(',').append(x.optString("pchome_raw_qty",""));b.append(',').append(x.has("market_node_ts")?csv(stamp(x.optLong("market_node_ts"))):"").append(',').append(x.optString("market_amount_yi","")).append(',').append(x.optString("market_cumulative_yi",""));b.append('\n');
             }}
         pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
@@ -381,7 +450,7 @@ public final class HistoryActivity extends Activity {
                     }
                     lowerStart=start;lowerEnd=end;
                 }
-                text(c,title,left,j*h+dp(14),GOLD,13);
+                if(j==0){JSONObject amountRow=null;for(JSONObject z:rows(m))if(cursor==null||time(z)+300<=cursor)amountRow=z;if(amountRow!=null&&amountRow.has("market_amount_yi"))title+="｜大盤額 "+String.format(Locale.TAIWAN,"%.2f億",num(amountRow,"market_amount_yi"));}text(c,title,left,j*h+dp(14),GOLD,13);
                 for(int k=0;k<=2;k++){float yy=top+(bottom-top)*k/2;line(c,left,yy,right,yy,0xff303030,1);text(c,price(hi-(hi-lo)*k/2),right+dp(3),yy+dp(4),GRAY,10);}
                 for(int k=0;k<5;k++){long t=start+(end-start)*k/4;float xx=x(t);line(c,xx,top,xx,volEnd,0xff242428,1);text(c,dt(t).format(HM),Math.max(0,xx-dp(15)),(j+1)*h-dp(4),GRAY,9);}
                 float bw=Math.max(dp(1),Math.min(dp(8),(right-left)*60/(end-start)*.65f));JSONObject selected=null;double cumulative=0;
