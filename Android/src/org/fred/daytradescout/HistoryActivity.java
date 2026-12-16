@@ -55,7 +55,7 @@ public final class HistoryActivity extends Activity {
         return out;
     }
     static double previous(JSONArray a,String d){double v=Double.NaN;for(JSONObject b:rows(a))if(day(time(b)).compareTo(d)<0)v=num(b,"c");return v;}
-    private static String normalized(String s){s=s.trim().toUpperCase(Locale.ROOT);if(s.matches("[0-9]{4,6}"))s+=".TW";if(!s.matches("[0-9]{4,6}(\\.TW|\\.TWO)"))throw new IllegalArgumentException("輸入 2344.TW 或 6488.TWO");return s;}
+    private static String normalized(String s){s=s.trim().toUpperCase(Locale.ROOT);if(s.matches("[0-9]{4,6}"))s+=".TW";if(!s.matches("[0-9]{4,6}(\\.TW|\\.TWO)"))throw new IllegalArgumentException("請輸入股票代號（上市.TW／上櫃.TWO）");return s;}
     private static String lots(double v){return Double.isFinite(v)?String.format(Locale.TAIWAN,"%,.1f",v/1000).replaceFirst("\\.0$",""):"待核";}
     private static String price(double v){return String.format(Locale.TAIWAN,"%.2f",v);}
     static final class Feed {JSONArray bars;String url;long received;JSONObject evidence;Feed(JSONArray b,String u,long t){bars=b;url=u;received=t;}}
@@ -106,7 +106,7 @@ public final class HistoryActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff0b0b0c);root.setPadding(dp(5),dp(3),dp(5),dp(3));
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets z=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left+dp(5),z.top+dp(3),z.right+dp(5),z.bottom+dp(3));return insets;});
         LinearLayout header=new LinearLayout(this);TextView title=label("當沖偵察機｜歷史驗證 R2",16);title.setTextColor(GOLD);header.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("巡邏紀錄",this::audit),.36f);add(header,button("返回",this::finish),.25f);root.addView(header);
-        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setText("2344.TW");symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("實盤取樣",this::capture),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("模擬",this::demo),.8f);root.addView(top);
+        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("實盤取樣",this::capture),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("模擬",this::demo),.8f);root.addView(top);
         selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(38)));
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
         info=label("尚無歷史；可先模擬或實盤取樣",13);info.setMinHeight(dp(56));root.addView(info,new LinearLayout.LayoutParams(-1,-2));
@@ -130,12 +130,12 @@ public final class HistoryActivity extends Activity {
         if(names.isEmpty())names.add("尚無歷史紀錄");
         ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(12);return t;}};
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);loading=false;
-        if(!events.isEmpty())select(events.get(pos));else{event=null;chart.invalidate();}
+        if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");chart.invalidate();}
     }
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
-            event=e;cursor=null;updateInfo();chart.invalidate();
+            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;updateInfo();chart.invalidate();
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
     }
     private void updateInfo(){
@@ -198,7 +198,7 @@ public final class HistoryActivity extends Activity {
             long op=z.toEpochSecond(),cut=op+1110;String d=day(op);JSONArray all=new JSONArray(),market=new JSONArray();long prev=op-86400+4*3600;
             for(int i=-25;i<45;i++){double c=60+(i<12?-i*.14:-1.68+(i-12)*.23)+.1*Math.sin(i*1.9),o=c+.11*Math.cos(i);all.put(bar(i<0?prev+(i+25)*60:op+i*60,o,Math.max(o,c)+.13,Math.min(o,c)-.13,c,1000*Math.max(1,40+i*5+(i%3)*13)));}
             for(int i=0;i<9;i++){double c=23000-Math.abs(i-2)*18;market.put(bar(op+i*300,c,c+10,c-10,c,0));}all=bands(all);
-            Result a=new Result();a.kind="DEMO";a.symbol="2344.TW";a.cut=cut;a.source="DEMO";a.original=payload(slice(all,d,cut,60),slice(market,d,cut,300),null,null,d,"DEMO").put("baseline",60).put("market_baseline",23000);a.external=payload(slice(all,d,op+270*60,60),market,null,null,d,"DEMO");a.message="純模擬｜非真實行情或警報";save(a);
+            Result a=new Result();a.kind="DEMO";a.symbol="DEMO";a.cut=cut;a.source="DEMO";a.original=payload(slice(all,d,cut,60),slice(market,d,cut,300),null,null,d,"DEMO").put("baseline",60).put("market_baseline",23000);a.external=payload(slice(all,d,op+270*60,60),market,null,null,d,"DEMO");a.message="純模擬｜非真實行情或警報";save(a);
         }catch(Exception e){message("模擬失敗："+e.getMessage());}
     }
 
