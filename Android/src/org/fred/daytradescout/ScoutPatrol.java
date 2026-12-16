@@ -25,7 +25,7 @@ final class ScoutPatrol implements AutoCloseable {
     private final ExecutorService controller=Executors.newSingleThreadExecutor(), pool=Executors.newFixedThreadPool(4), domPool=Executors.newFixedThreadPool(2);
     private final HashMap<String,Active> active=new HashMap<>();
     private final long watermark=System.currentTimeMillis()/1000;
-    private boolean busy,closed;private int total,valid,qualified,roomCount,analysed,unknown,domCount,domConfirmed;
+    private boolean busy,closed;private int total,valid,qualified,roomCount,analysed,unknown,domCount,domConfirmed,stockReady,turnCount;
     private String marketText="加權 —｜櫃買 —";
     private static long now(){return System.currentTimeMillis()/1000;}
     private static ZonedDateTime dt(long t){return Instant.ofEpochSecond(t).atZone(TZ);}
@@ -36,7 +36,7 @@ final class ScoutPatrol implements AutoCloseable {
     private static class Member{String code,name,market;Member(String c,String n,String m){code=c;name=n;market=m;}}
     private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref;Long bid,ask;boolean exactSeconds;String error="";}
     private static class Active{int level;long expires;Active(int l,long e){level=l;expires=e;}}
-    private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed;long confirmed,cut;JSONObject original,metrics;}
+    private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed,stockReady;long confirmed,cut,turnTime;JSONObject original,metrics,turnMetrics,turnOriginal;}
     ScoutPatrol(Context c,Listener l){context=c.getApplicationContext();listener=l;}
     void start(){handler.post(tick);}
     private final Runnable tick=new Runnable(){public void run(){
@@ -50,7 +50,7 @@ final class ScoutPatrol implements AutoCloseable {
     private void publish(String status,boolean live){
         long t=now();active.entrySet().removeIf(e->e.getValue().expires<=t);int l2=0,l3=0;
         for(Active a:active.values())if(a.level==3)l3++;else if(a.level==2)l2++;
-        String s="龍頭 "+total+"｜有效 "+valid+"｜達量 "+qualified+"｜有肉 "+roomCount+"\n精查 "+analysed+"｜待核 "+unknown+"｜DOM "+domConfirmed+"/"+domCount+"｜警報 "+(l2+l3);
+        String s="龍頭 "+total+"｜有效 "+valid+"｜達量 "+qualified+"｜有肉 "+roomCount+"\n1分K "+stockReady+"｜新拐點 "+turnCount+"｜精查 "+analysed+"\n待核 "+unknown+"｜DOM "+domConfirmed+"/"+domCount+"｜警報 "+(l2+l3);
         String m=marketText;ScoutStatus.Snapshot snap=live&&session(t)?new ScoutStatus.Snapshot(true,true,false,l2,l3,t*1000,(t+125)*1000):null;
         handler.post(()->{if(!closed)listener.update(s,m,clock(t)+"｜"+status,snap);});
     }
@@ -197,15 +197,32 @@ final class ScoutPatrol implements AutoCloseable {
         if(q.lots<threshold){x.reason=x.dom>0?"DOM_WATCH_未完成複查":"BELOW_VOLUME";return x;}
         x.room=Math.max(room(q,1),room(q,-1))>=2;
         if(!x.room){x.reason="NO_ROOM";return x;}
-        if(market==null){x.reason="MARKET_5M_UNAVAILABLE";return x;}
         if(now()>roundDeadline){x.reason="ROUND_TIMEOUT";return x;}
         HistoryActivity.Feed stock=HistoryActivity.fetch(q.symbol,"1m");
         long cut=now();String d=day(cut);if(!session(cut)||!day(q.observed).equals(d)||cut-q.observed>120){x.reason="QUOTE_STALE_AFTER_FETCH";return x;}
-        JSONArray raw=HistoryActivity.slice(stock.bars,d,stock.received,60),sb=HistoryActivity.bands(raw),mb=HistoryActivity.slice(market.bars,d,market.received,300);
+        JSONArray raw=HistoryActivity.slice(stock.bars,d,stock.received,60),sb=HistoryActivity.bands(raw),mb=market==null?new JSONArray():HistoryActivity.slice(market.bars,d,market.received,300);
         TreeMap<Long,JSONObject> s=map(sb),m=map(mb);
-        if(s.isEmpty()||m.isEmpty()){x.reason="BARS_MISSING";return x;}
-        long last=s.lastKey(),mt=m.lastKey(),confirmed=mt+300;x.confirmed=confirmed;x.cut=cut;
+        if(s.isEmpty()){x.reason="個股1分K缺資料";return x;}
+        long last=s.lastKey();x.cut=cut;
         if(!ScoutRules.contextFresh(cut,last+60,60)){x.reason="1分K過期 "+(cut-last-60)+"秒";return x;}
+        x.stockReady=true;
+        // First examine stock independently, without requiring a market turn or verified chart-volume units.
+        // Inspect each newly completed 1m bar within the alert freshness window. Freeze only data already available at observation.
+        for(long z=last;z>=last-60;z-=60){
+            if(z+60<=watermark||cut-z-60>120||cut<z+60)continue;
+            JSONObject b0=s.get(z-120),b1=s.get(z-60),b2=s.get(z);
+            if(b0==null||b1==null||b2==null)continue;
+            double ta=atr(s,z),u=close(b1)-close(b0),v=close(b2)-close(b1),angle=ScoutRules.stockTurn(u,v,ta);
+            if(!Double.isFinite(angle))continue;
+            int direction=angle>0?1:-1;double remaining=room(q,direction);
+            if(remaining<2)continue;
+            x.turnTime=z+60;
+            x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",false).put("note","僅個股拐角觀察；不代表MSO-V或L2/L3警報成立");
+            x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
+            break;
+        }
+        if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}
+        long mt=m.lastKey(),confirmed=mt+300;x.confirmed=confirmed;
         if(!ScoutRules.contextFresh(cut,confirmed,300)){x.reason="5分K過期 "+(cut-confirmed)+"秒";return x;}
         boolean newAlert=ScoutRules.newAlert(cut,last+60,confirmed,watermark);
         String ageNote="｜1分 "+(cut-last-60)+"秒｜5分 "+(cut-confirmed)+"秒";
@@ -220,11 +237,14 @@ final class ScoutPatrol implements AutoCloseable {
         double rr=room(q,dir);
         JSONObject k=s.get(last),k1=s.get(last-60),k3=s.get(last-180),at=s.get(confirmed-60),at5=s.get(confirmed-360);
         double atr=atr(s,last-180),v1=sum(s,last,5),v0=sum(s,last-300,5);
-        if(k1==null||k3==null||at==null||at5==null||!Double.isFinite(atr)||atr<=0||!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0||!Double.isFinite(k.optDouble("mid",Double.NaN))){x.reason="ATR_BB_RS_VOLUME_WARMUP";return x;}
+        if(k1==null||k3==null||at==null||at5==null||!Double.isFinite(atr)||atr<=0||!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0||!Double.isFinite(k.optDouble("mid",Double.NaN))){x.reason="精查缺資料："+(k1==null||k3==null?"1分連續K ":"")+(at==null||at5==null?"RS對齊K ":"")+(!Double.isFinite(atr)||atr<=0?"ATR14 ":"")+(!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0?"VA5 ":"")+(!Double.isFinite(k.optDouble("mid",Double.NaN))?"BB20":"");return x;}
         // Compare full closed chart volume with the same-day quote total. Do not infer volume unit from a guess.
         double cv=0;boolean gap=false,monotonic=true;double pv=-1;long expected=s.firstKey();
         for(JSONObject z:s.values()){if(time(z)!=expected)gap=true;expected=time(z)+60;double v=vol(z);if(pv>v)monotonic=false;pv=v;cv+=v;}
-        if(gap||minute(s.firstKey())!=540||monotonic||cv<=0||cv/1000>q.lots*1.1||cv/1000<q.lots*.55){x.reason="CHART_VOLUME_UNIT_OR_COVERAGE_PENDING";return x;}
+        if(gap||minute(s.firstKey())!=540||monotonic||cv<=0||cv/1000>q.lots*1.1||cv/1000<q.lots*.55){
+            x.reason="分K量待核｜"+(gap?"缺分鐘 ":minute(s.firstKey())!=540?"缺開盤 ":monotonic?"疑累計量 ":"")+"分K估 "+Math.round(cv/1000)+"張／報價 "+q.lots+"張";
+            return x;
+        }
         double m1=dir*(close(k)-close(k1))/atr,m3=dir*(close(k)-close(k3))/atr,va=v1/v0,rs=dir*((close(at)-close(at5))/q.ref-(close(cur)-close(prev))/marketRef)*100;
         boolean bb=bbCondition(s,last,dir);x.analysed=true;x.dir=dir;int candidateLevel=marketAttack?ScoutRules.level(ml,m1,m3,va,rs,rr,bb):0;x.level=newAlert?candidateLevel:0;
         x.metrics=new JSONObject().put("market_angle",ScoutRules.angle(a,b)).put("previous_segment_pp",a).put("current_segment_pp",b).put("confirmed_ts",confirmed).put("stock_last_closed_ts",last+60).put("move1_atr",m1).put("move3_atr",m3).put("atr",atr).put("va5",va).put("delta_rs5_pp",rs).put("room_pp",rr).put("bb",bb).put("direction",dir).put("threshold_lots",threshold).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
@@ -244,6 +264,17 @@ final class ScoutPatrol implements AutoCloseable {
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_audit(id INTEGER PRIMARY KEY,started_ts INTEGER NOT NULL,finished_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
         return db;
     }
+    private boolean storeTurn(Check x)throws Exception{
+        if(x.turnOriginal==null||x.turnTime<=0)return false;
+        String key=x.quote.symbol+":STOCK_TURN:"+x.turnTime;
+        try(SQLiteDatabase db=history()){
+            db.beginTransaction();try{
+                try(Cursor c=db.rawQuery("SELECT event_id FROM patrol_keys WHERE key=?",new String[]{key})){if(c.moveToFirst())return false;}
+                ContentValues v=new ContentValues();v.put("kind","TURN");v.put("symbol",x.quote.symbol);v.put("event_ts",x.cut);v.put("created_ts",now());v.put("payload",x.turnOriginal.toString());long id=db.insertOrThrow("events",null,v);
+                ContentValues k=new ContentValues();k.put("key",key);k.put("event_id",id);db.insertOrThrow("patrol_keys",null,k);db.setTransactionSuccessful();return true;
+            }finally{db.endTransaction();}
+        }
+    }
     private boolean store(Check x)throws Exception{
         if(x.level<2||x.original==null)return false;String key=x.quote.symbol+":"+x.dir+":"+x.confirmed+":"+x.level+":"+(x.reason.startsWith("DOM_L")?"DOM":"NORMAL");
         try(SQLiteDatabase db=history()){
@@ -255,7 +286,7 @@ final class ScoutPatrol implements AutoCloseable {
         }
     }
     private void round()throws Exception{
-        long began=now(),deadline=began+105;total=valid=qualified=roomCount=analysed=unknown=domCount=domConfirmed=0;marketText="加權待核｜櫃買待核";
+        long began=now(),deadline=began+105;total=valid=qualified=roomCount=analysed=unknown=domCount=domConfirmed=stockReady=turnCount=0;marketText="加權待核｜櫃買待核";
         ArrayList<Member> members=members();total=members.size();JSONArray audit=new JSONArray();HashMap<String,HistoryActivity.Feed> markets=new HashMap<>();
         ArrayList<Callable<Quote>> tasks=new ArrayList<>();for(Member m:members)tasks.add(()->{try{return quote(m);}catch(Exception e){Quote q=new Quote();q.member=m;q.error=shortError(e);return q;}});
         List<Future<Quote>> quotes=pool.invokeAll(tasks,Math.max(1,Math.min(55,deadline-now())),TimeUnit.SECONDS);ArrayList<Quote> candidates=new ArrayList<>();ArrayList<Future<Check>> domJobs=new ArrayList<>();ArrayList<Quote> domQuotes=new ArrayList<>();
@@ -276,9 +307,10 @@ final class ScoutPatrol implements AutoCloseable {
         List<Future<Check>> results=pool.invokeAll(jobs,Math.max(1,deadline-now()),TimeUnit.SECONDS);
         for(int i=0;i<results.size();i++){
             Future<Check> f=results.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",candidates.get(i).symbol).put("reason","ANALYSIS_TIMEOUT"));continue;}
-            Check x=f.get();if(x.room)roomCount++;if(x.analysed)analysed++;else if(!x.reason.equals("NO_ROOM"))unknown++;
+            Check x=f.get();if(x.room)roomCount++;if(x.stockReady)stockReady++;if(x.analysed)analysed++;else if(!x.reason.equals("NO_ROOM"))unknown++;
             JSONObject a=new JSONObject().put("symbol",x.quote.symbol).put("lots",x.quote.lots).put("reason",x.reason).put("dom_watch",x.dom);
             if(x.metrics!=null)a.put("metrics",x.metrics);
+            if(x.turnMetrics!=null){a.put("turn",x.turnMetrics);boolean saved=storeTurn(x);a.put("turn_saved",saved);if(saved)turnCount++;}
             if(x.level>0){if(session(now())&&now()-x.cut<=120&&store(x)){active.put(x.quote.symbol+":"+x.dir,new Active(x.level,x.cut+300));a.put("saved",true);}else a.put("saved",false);}
             audit.put(a);
         }
@@ -289,7 +321,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(x.level>0&&session(now())&&now()-x.cut<=120){domConfirmed++;String key=x.quote.symbol+":"+x.dir;Active prior=active.get(key);if(prior==null||prior.level<x.level){if(store(x)){active.put(key,new Active(x.level,x.cut+300));a.put("saved",true);}}}
             audit.put(a);
         }
-        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("unknown",unknown).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
+        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("turn_count",turnCount).put("unknown",unknown).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
         publish(valid==0?"Yahoo 無有效行情":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜未完成精查":"本輪完成｜DOM三次複查",valid>0);
     }
     @Override public void close(){closed=true;handler.removeCallbacksAndMessages(null);controller.shutdownNow();pool.shutdownNow();domPool.shutdownNow();}

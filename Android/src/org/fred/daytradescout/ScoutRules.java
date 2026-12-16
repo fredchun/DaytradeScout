@@ -9,6 +9,13 @@ final class ScoutRules {
     static boolean newAlert(long cut,long stockClosed,long marketClosed,long watermark){
         return stockClosed>watermark&&marketClosed>watermark&&cut>=stockClosed&&cut>=marketClosed&&cut-stockClosed<=120&&cut-marketClosed<=120;
     }
+    // R5 research formula: two consecutive 1m close moves, normalized by ATR14.
+    // Observation only; it does not relax any L2/L3 rule.
+    static double stockTurn(double u,double v,double atr){
+        if(!Double.isFinite(u)||!Double.isFinite(v)||!Double.isFinite(atr)||atr<=0)return Double.NaN;
+        double deg=Math.toDegrees(Math.atan(v/atr)-Math.atan(u/atr));
+        return Math.abs(deg)>=30&&Math.abs(v-u)>=.5*atr?deg:Double.NaN;
+    }
     static double angle(double previous,double current){return Math.toDegrees(Math.atan(current/.1)-Math.atan(previous/.1));}
     static int angleLevel(double previous,double current){
         if(!Double.isFinite(previous)||!Double.isFinite(current)||Math.abs(current)<.10-1e-9||Math.abs(current-previous)<.15-1e-9)return 0;

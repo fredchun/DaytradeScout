@@ -13,6 +13,10 @@ public class ScoutRulesTest {
   c(!ScoutRules.newAlert(301,299,180,150));
   c(!ScoutRules.contextFresh(422,1,300));c(!ScoutRules.contextFresh(122,1,60));
   c(!ScoutRules.contextFresh(100,101,300));
+  c(Double.isFinite(ScoutRules.stockTurn(-1,1,1)));
+  c(ScoutRules.stockTurn(-1,1,1)==90);
+  c(Double.isNaN(ScoutRules.stockTurn(.1,.2,1)));
+  c(Double.isNaN(ScoutRules.stockTurn(-1,1,0)));
   System.out.println("Scout threshold and MSO-V tests passed");
  }
 }
