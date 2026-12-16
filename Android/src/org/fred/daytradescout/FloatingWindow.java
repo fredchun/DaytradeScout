@@ -20,7 +20,15 @@ final class FloatingWindow {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
     private TextView clock,mini,badgeView,statusView,summaryView,marketView,sourceView,turnView;
-    private final java.util.ArrayDeque<String> recentTurns=new java.util.ArrayDeque<>();
+    private static final class Turn {
+        final long id,confirmed,lots;final String code,name;final double angle;final boolean verified;
+        Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified){
+            this.id=id;this.code=code;this.name=name;this.angle=angle;this.confirmed=confirmed;this.lots=lots;this.verified=verified;
+        }
+    }
+    private final java.util.ArrayList<Turn> recentTurns=new java.util.ArrayList<>();
+    private Turn selectedTurn;private LinearLayout turnNavigation;private TextView turnPosition,previousTurn,nextTurn;
+    private String turnDay="";
     private String patrolSummary,patrolMarket,patrolStatus;
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
@@ -84,6 +92,11 @@ final class FloatingWindow {
         summaryView=text("龍頭 —｜達量 —｜新拐點 —",12,pale);
         summaryView.setPadding(0,dp(3),0,dp(3));body.addView(summaryView);
         turnView=text("",14,gold);turnView.setPadding(0,dp(6),0,dp(6));turnView.setVisibility(View.GONE);body.addView(turnView);
+        turnNavigation=new LinearLayout(context);
+        previousTurn=control("←",()->moveTurn(-1));turnNavigation.addView(previousTurn,new LinearLayout.LayoutParams(dp(48),dp(32)));
+        turnPosition=text("",12,pale);turnPosition.setGravity(Gravity.CENTER);turnNavigation.addView(turnPosition,new LinearLayout.LayoutParams(0,dp(32),1));
+        nextTurn=control("→",()->moveTurn(1));turnNavigation.addView(nextTurn,new LinearLayout.LayoutParams(dp(48),dp(32)));
+        turnNavigation.setVisibility(View.GONE);body.addView(turnNavigation);
         marketView=text("加權 —｜櫃買 —",12,pale);body.addView(marketView);
         sourceView=control("成交量："+ScoutPatrol.selectedSource(context)+" ⇄",this::toggleVolumeSource);body.addView(sourceView,new LinearLayout.LayoutParams(-1,dp(28)));
         statusView=text("巡邏待命",12,gold);statusView.setPadding(0,dp(7),0,dp(7));body.addView(statusView);
@@ -165,13 +178,35 @@ final class FloatingWindow {
         handler.removeCallbacks(ticker);
         if(attached)ticker.run();
     }
-    void showTurn(String code,String name,double angle,String confirmed,long lots,boolean volumeVerified){
+    private String dateText(long seconds,String pattern){
+        SimpleDateFormat df=new SimpleDateFormat(pattern,Locale.TAIWAN);df.setTimeZone(TimeZone.getTimeZone("Asia/Taipei"));return df.format(new Date(seconds*1000));
+    }
+    void showTurn(long id,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified){
         if(!attached)return;
-        String item=code+" "+name+"  "+String.format(Locale.TAIWAN,"%+.1f°",angle)+"\n"+confirmed+"｜總量 "+lots+"張"+(volumeVerified?"":"｜分K量待核");
-        recentTurns.addFirst(item);while(recentTurns.size()>4)recentTurns.removeLast();
-        turnView.setText("發現拐點\n"+android.text.TextUtils.join("\n",recentTurns));turnView.setVisibility(View.VISIBLE);
-        setCollapsed(false);refreshStatus();
+        String d=dateText(confirmed,"yyyy-MM-dd");
+        if(!d.equals(turnDay)){recentTurns.clear();selectedTurn=null;turnDay=d;}
+        for(Turn t:recentTurns)if(t.id==id)return;
+        Turn fresh=new Turn(id,code,name,angle,confirmed,lots,volumeVerified);
+        boolean wasCollapsed=collapsed;
+        recentTurns.add(fresh);
+        recentTurns.sort((a,b)->{int c=Long.compare(b.confirmed,a.confirmed);if(c==0)c=a.code.compareTo(b.code);return c!=0?c:Long.compare(b.id,a.id);});
+        if(selectedTurn==null||wasCollapsed)selectedTurn=recentTurns.get(0);
+        renderTurn();setCollapsed(false);refreshStatus();
         root.post(()->{if(attached){clamp();update();}});
+    }
+    private void moveTurn(int delta){
+        if(selectedTurn==null)return;
+        int pos=recentTurns.indexOf(selectedTurn)+delta;
+        if(pos>=0&&pos<recentTurns.size()){selectedTurn=recentTurns.get(pos);renderTurn();}
+    }
+    private void renderTurn(){
+        if(selectedTurn==null)return;
+        Turn t=selectedTurn;int pos=recentTurns.indexOf(t);
+        turnView.setText("發現拐點  "+t.code+" "+t.name+"  "+String.format(Locale.TAIWAN,"%+.1f°",t.angle)+"\n"+dateText(t.confirmed,"HH:mm:ss")+"｜總量 "+t.lots+"張"+(t.verified?"":"｜分K量待核"));
+        turnView.setVisibility(View.VISIBLE);turnNavigation.setVisibility(View.VISIBLE);
+        turnPosition.setText((pos+1)+" / "+recentTurns.size()+"｜新→舊");
+        previousTurn.setEnabled(pos>0);previousTurn.setAlpha(pos>0?1f:.35f);
+        nextTurn.setEnabled(pos+1<recentTurns.size());nextTurn.setAlpha(pos+1<recentTurns.size()?1f:.35f);
     }
     void setPatrol(String summary,String market,String status,ScoutStatus.Snapshot snapshot){
         patrolSummary=summary;patrolMarket=market;patrolStatus=status;setSnapshot(snapshot);
@@ -201,11 +236,11 @@ final class FloatingWindow {
         }catch(Exception e){Toast.makeText(context,"無法開啟三竹",Toast.LENGTH_SHORT).show();}
     }
     private void launchHistory(){
-        try{context.startActivity(new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        try{Intent i=new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);if(selectedTurn!=null)i.putExtra("event_id",selectedTurn.id);context.startActivity(i);}
         catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
     }
     private void launchYahoo(){
-        try{context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tw.stock.yahoo.com/")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        try{if(selectedTurn==null){Toast.makeText(context,"尚無拐點可查",Toast.LENGTH_SHORT).show();return;}String sym=selectedTurn.code;if(!sym.matches("[0-9]{4,6}\\.(TW|TWO)")){Toast.makeText(context,"股票代號無效",Toast.LENGTH_SHORT).show();return;}context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tw.stock.yahoo.com/quote/"+sym)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
         catch(Exception e){Toast.makeText(context,"無法開啟 Yahoo",Toast.LENGTH_SHORT).show();}
     }
     void close(){handler.removeCallbacksAndMessages(null);if(attached){attached=false;try{wm.removeView(root);}catch(RuntimeException ignored){}}}

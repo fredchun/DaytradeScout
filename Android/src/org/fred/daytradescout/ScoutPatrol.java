@@ -16,7 +16,7 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(String code,String name,double angle,String confirmed,long lots,boolean volumeVerified){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -285,12 +285,12 @@ final class ScoutPatrol implements AutoCloseable {
             x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
             x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
             // Save and notify immediately in the worker, without waiting for other symbols or MSO-V.
-            boolean saved=storeTurn(x);x.turnSaved=saved;
+            long eventId=storeTurn(x);boolean saved=eventId>0;x.turnSaved=saved;
             if(saved){
                 turnCount.incrementAndGet();
-                final String code=q.symbol,name=q.member.name,confirmedTime=clock(z+60);
+                final String code=q.symbol,name=q.member.name;final long confirmedTime=z+60;
                 final long lots=q.lots;final boolean volumeVerified=b2.optBoolean("volume_verified");
-                handler.post(()->{if(!closed&&session(now()))listener.turn(code,name,angle,confirmedTime,lots,volumeVerified);});
+                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified);});
             }
         }
         if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}
@@ -338,14 +338,14 @@ final class ScoutPatrol implements AutoCloseable {
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_audit(id INTEGER PRIMARY KEY,started_ts INTEGER NOT NULL,finished_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
         return db;
     }
-    private synchronized boolean storeTurn(Check x)throws Exception{
-        if(x.turnOriginal==null||x.turnTime<=0)return false;
+    private synchronized long storeTurn(Check x)throws Exception{
+        if(x.turnOriginal==null||x.turnTime<=0)return -1;
         String key=x.quote.symbol+":STOCK_TURN:"+x.turnTime;
         try(SQLiteDatabase db=history()){
             db.beginTransaction();try{
-                try(Cursor c=db.rawQuery("SELECT event_id FROM patrol_keys WHERE key=?",new String[]{key})){if(c.moveToFirst())return false;}
+                try(Cursor c=db.rawQuery("SELECT event_id FROM patrol_keys WHERE key=?",new String[]{key})){if(c.moveToFirst())return -1;}
                 ContentValues v=new ContentValues();v.put("kind","TURN");v.put("symbol",x.quote.symbol);v.put("event_ts",x.cut);v.put("created_ts",now());v.put("payload",x.turnOriginal.toString());long id=db.insertOrThrow("events",null,v);
-                ContentValues k=new ContentValues();k.put("key",key);k.put("event_id",id);db.insertOrThrow("patrol_keys",null,k);db.setTransactionSuccessful();return true;
+                ContentValues k=new ContentValues();k.put("key",key);k.put("event_id",id);db.insertOrThrow("patrol_keys",null,k);db.setTransactionSuccessful();return id;
             }finally{db.endTransaction();}
         }
     }

@@ -117,7 +117,7 @@ public final class HistoryActivity extends Activity {
             db.execSQL("CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY,kind TEXT NOT NULL,symbol TEXT NOT NULL,event_ts INTEGER NOT NULL,created_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
             db.execSQL("CREATE TABLE IF NOT EXISTS checks(id INTEGER PRIMARY KEY,event_id INTEGER NOT NULL REFERENCES events(id),created_ts INTEGER NOT NULL,source TEXT NOT NULL,payload TEXT NOT NULL)");
             db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");
-            db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");refresh(-1);
+            db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");refresh(getIntent().getLongExtra("event_id",-1));
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
     }
     private void message(String s){status.setText(s);}
@@ -127,6 +127,8 @@ public final class HistoryActivity extends Activity {
             while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));
                 if(e.id==selected)pos=events.size();events.add(e);names.add("#"+e.id+" | "+stamp(e.cut)+" | "+e.symbol+" | "+e.kind);}
         }
+        events.sort((a,b)->{long ta=a.original.optJSONObject("metrics")==null?a.cut:a.original.optJSONObject("metrics").optLong("confirmed_ts",a.cut);long tb=b.original.optJSONObject("metrics")==null?b.cut:b.original.optJSONObject("metrics").optLong("confirmed_ts",b.cut);int c=Long.compare(tb,ta);if(c==0)c=a.symbol.compareTo(b.symbol);return c!=0?c:Long.compare(b.id,a.id);});
+        names.clear();pos=0;for(int k=0;k<events.size();k++){Event e=events.get(k);if(e.id==selected)pos=k;names.add("#"+e.id+" | "+stamp(e.cut)+" | "+e.symbol+" | "+e.kind);}
         if(names.isEmpty())names.add("尚無歷史紀錄");
         ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(12);return t;}};
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);loading=false;
@@ -160,7 +162,7 @@ public final class HistoryActivity extends Activity {
             if(a.external!=null){ContentValues v=new ContentValues();v.put("event_id",id);v.put("created_ts",now());v.put("source",a.source);v.put("payload",a.external.toString());db.insertOrThrow("checks",null,v);}
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
-        refresh(id);message(a.message);
+        refresh(a.original==null&&event!=null?event.id:id);message(a.message);
     }
     private String input(){try{return normalized(symbol.getText().toString());}catch(Exception e){message(e.getMessage());return null;}}
     private void capture(){
