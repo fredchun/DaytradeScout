@@ -187,7 +187,7 @@ public final class HistoryActivity extends Activity {
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));root.addView(info,new LinearLayout.LayoutParams(-1,-2));
         chart=new Chart();root.addView(chart,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout bottom=new LinearLayout(this);add(bottom,button("前日回放",this::replay),1);add(bottom,button("30分 / 全日",()->{whole=!whole;chart.invalidate();}),1);add(bottom,button("清游標",()->{cursor=null;chart.invalidate();}),1);add(bottom,button("CSV 匯出",this::export),1);root.addView(bottom);
+        LinearLayout bottom=new LinearLayout(this);add(bottom,button("前日回放",this::replay),1);add(bottom,button("30分 / 全日",()->{whole=!whole;chart.resetViewport();chart.invalidate();}),1);add(bottom,button("清游標",()->{cursor=null;chart.invalidate();}),1);add(bottom,button("CSV 匯出",this::export),1);root.addView(bottom);
         status=label("本機資料庫｜量暫按股÷1000",12);status.setMinHeight(dp(37));status.setMaxLines(3);root.addView(status,new LinearLayout.LayoutParams(-1,-2));setContentView(root);
         try{db=ScoutPatrol.openHistory(this);refresh(getIntent().getLongExtra("event_id",-1));
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
@@ -213,7 +213,7 @@ public final class HistoryActivity extends Activity {
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
-            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;updateInfo();chart.invalidate();loadLower(e,false);
+            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
     }
     private void loadLower(Event e,boolean force){
@@ -416,6 +416,15 @@ public final class HistoryActivity extends Activity {
     @Override protected void onDestroy(){lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
     private final class Chart extends View{
         private long lowerStart,lowerEnd;
+        private long viewStart=-1,viewSpan=1800;
+        private float downX,downY,lastTouchX,pinchDistance,pinchFocus;
+        private double panStart;
+        private boolean dragged,pinching,hadPinch,headerTap;
+        private int pointerId=-1;
+        void resetViewport(){viewStart=-1;}
+        private void setWindow(double first,long span){long op=open(day(event.cut));viewSpan=Math.max(300,Math.min(16200,span));viewStart=Math.max(op,Math.min(op+16200-viewSpan,Math.round(first/60.0)*60));whole=viewSpan==16200;invalidate();}
+        private float fraction(float px){return Math.max(0,Math.min(1,(px-left)/Math.max(1,right-left)));}
+        private void selectCursor(float px){cursor=((start+Math.round(fraction(px)*(end-start)))/60)*60;invalidate();}
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);long start,end;float left,right;
         Chart(){super(HistoryActivity.this);setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
         private float x(long t){return left+(right-left)*(t-start)/(float)Math.max(60,end-start);}
@@ -424,13 +433,15 @@ public final class HistoryActivity extends Activity {
         private void text(Canvas c,String t,float x,float y,int color,int size){p.setColor(color);p.setTextSize(dp(size));c.drawText(t,x,y,p);}
         private void rect(Canvas c,float l,float t,float r,float b,int color){p.setColor(color);c.drawRect(l,t,r,b,p);}
         @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(0xff101012);if(event==null){text(c,"尚無資料",dp(12),dp(30),GRAY,14);return;}
-            long op=open(day(event.cut)),close=op+270*60;start=whole?op:Math.max(op,Math.min(close-1800,(event.cut/60)*60-1200));end=whole?close:start+1800;left=dp(8);right=getWidth()-dp(53);if(right<=left)return;
+            long op=open(day(event.cut)),close=op+270*60;start=viewStart>=0?viewStart:whole?op:Math.max(op,Math.min(close-1800,(event.cut/60)*60-1200));end=viewStart>=0?start+viewSpan:whole?close:start+1800;left=dp(8);right=getWidth()-dp(53);if(right<=left)return;
             JSONArray orig=arr(event.original,"stock"),ext=arr(event.external,"stock");
             boolean inView=false;for(JSONArray series:new JSONArray[]{orig,ext})for(JSONObject b:rows(series))if(time(b)>=start&&time(b)<=end)inView=true;
-            if(!inView&&!whole&&orig.length()>0){long last=time(orig.optJSONObject(orig.length()-1));start=Math.max(op,Math.min(close-1800,last-1500));end=start+1800;}
+            if(!inView&&viewStart<0&&!whole&&orig.length()>0){long last=time(orig.optJSONObject(orig.length()-1));start=Math.max(op,Math.min(close-1800,last-1500));end=start+1800;}
             double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
             for(JSONArray a:new JSONArray[]{orig,ext})for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
-            if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"無可繪製行情",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
+            double stockBase=num(event.original,"baseline"),marketBase=num(event.original,"market_baseline");
+            if(Double.isFinite(stockBase)&&Double.isFinite(marketBase)&&marketBase>0)for(JSONObject b:rows(arr(event.original,"market"))){long t=time(b)+300;double val=stockBase*num(b,"c")/marketBase;if(t>=start&&t<=end&&Double.isFinite(val)){lo=Math.min(lo,val);hi=Math.max(hi,val);}}
+            if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"本時段無行情｜左右拖移",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
             // Preserve the frozen chart; compare at identical absolute timestamps, with no time shifting.
             long originalStart=start,originalEnd=end;double originalLo=lo,originalHi=hi,originalMaxv=maxv;
             for(int j=0;j<2;j++){
@@ -450,7 +461,7 @@ public final class HistoryActivity extends Activity {
                     }
                     lowerStart=start;lowerEnd=end;
                 }
-                if(j==0){JSONObject amountRow=null;for(JSONObject z:rows(m))if(cursor==null||time(z)+300<=cursor)amountRow=z;if(amountRow!=null&&amountRow.has("market_amount_yi"))title+="｜大盤額 "+String.format(Locale.TAIWAN,"%.2f億",num(amountRow,"market_amount_yi"));}text(c,title,left,j*h+dp(14),GOLD,13);
+                if(j==0){JSONObject amountRow=null;for(JSONObject z:rows(m))if(time(z)+300<= (cursor==null?end:Math.min(cursor,end)))amountRow=z;if(amountRow!=null&&amountRow.has("market_amount_yi"))title+="｜"+dt(time(amountRow)+300).format(HM)+" 額 "+String.format(Locale.TAIWAN,"%.2f億",num(amountRow,"market_amount_yi"));}text(c,title,left,j*h+dp(14),GOLD,13);
                 for(int k=0;k<=2;k++){float yy=top+(bottom-top)*k/2;line(c,left,yy,right,yy,0xff303030,1);text(c,price(hi-(hi-lo)*k/2),right+dp(3),yy+dp(4),GRAY,10);}
                 for(int k=0;k<5;k++){long t=start+(end-start)*k/4;float xx=x(t);line(c,xx,top,xx,volEnd,0xff242428,1);text(c,dt(t).format(HM),Math.max(0,xx-dp(15)),(j+1)*h-dp(4),GRAY,9);}
                 float bw=Math.max(dp(1),Math.min(dp(8),(right-left)*60/(end-start)*.65f));JSONObject selected=null;double cumulative=0;
@@ -482,7 +493,51 @@ public final class HistoryActivity extends Activity {
             }
             start=originalStart;end=originalEnd;
         }
-        @Override public boolean onTouchEvent(android.view.MotionEvent e){if(event==null||right<=left)return false;int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_UP){if(e.getY()>=getHeight()/2f&&e.getY()<getHeight()/2f+dp(20)){if(a==MotionEvent.ACTION_UP)loadLower(event,true);return true;}float xx=Math.max(left,Math.min(right,e.getX()));boolean lower=e.getY()>=getHeight()/2f&&lowerEnd>lowerStart;long st=lower?lowerStart:start,en=lower?lowerEnd:end;cursor=((st+(long)((xx-left)/(right-left)*(en-st)))/60)*60;invalidate();if(a==MotionEvent.ACTION_UP)performClick();return true;}return false;}
+        @Override public boolean onTouchEvent(android.view.MotionEvent e){
+            if(event==null||right<=left)return false;
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                getParent().requestDisallowInterceptTouchEvent(true);
+                pointerId=e.getPointerId(0);downX=lastTouchX=e.getX();downY=e.getY();panStart=start;
+                dragged=false;pinching=false;hadPinch=false;
+                headerTap=downY>=getHeight()/2f&&downY<getHeight()/2f+dp(20);
+                return true;
+            }
+            if(action==MotionEvent.ACTION_POINTER_DOWN&&e.getPointerCount()>=2){
+                pinching=hadPinch=true;headerTap=false;
+                pinchDistance=Math.max(dp(12),(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1)));
+                pinchFocus=(e.getX(0)+e.getX(1))/2f;
+                if(viewStart<0){viewStart=start;viewSpan=end-start;}
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE){
+                if(pinching&&e.getPointerCount()>=2){
+                    float distance=Math.max(dp(12),(float)Math.hypot(e.getX(0)-e.getX(1),e.getY(0)-e.getY(1)));
+                    float focus=(e.getX(0)+e.getX(1))/2f;
+                    long oldSpan=viewSpan;
+                    double anchor=viewStart+fraction(pinchFocus)*oldSpan;
+                    long span=Math.max(300,Math.min(16200,Math.round(oldSpan*pinchDistance/distance/60.0)*60));
+                    setWindow(anchor-fraction(focus)*span,span);
+                    // Keep tiny scale changes accumulated until a minute-sized zoom step is reached.
+                    if(span!=oldSpan){pinchDistance=distance;pinchFocus=focus;}
+                    return true;
+                }
+                if(hadPinch)return true;
+                int idx=e.findPointerIndex(pointerId);if(idx<0)return true;
+                float px=e.getX(idx);
+                if(!dragged&&Math.abs(px-downX)>dp(7)){dragged=true;headerTap=false;viewSpan=end-start;}
+                if(dragged)setWindow(panStart-(px-downX)/Math.max(1,right-left)*viewSpan,viewSpan);
+                lastTouchX=px;return true;
+            }
+            if(action==MotionEvent.ACTION_POINTER_UP){pinching=false;return true;}
+            if(action==MotionEvent.ACTION_UP){
+                getParent().requestDisallowInterceptTouchEvent(false);
+                if(!dragged&&!hadPinch){if(headerTap&&Math.abs(e.getY()-downY)<dp(7))loadLower(event,true);else selectCursor(e.getX());performClick();}
+                return true;
+            }
+            if(action==MotionEvent.ACTION_CANCEL){getParent().requestDisallowInterceptTouchEvent(false);pinching=false;return true;}
+            return true;
+        }
         @Override public boolean performClick(){super.performClick();return true;}
     }
 }
