@@ -32,7 +32,7 @@ public class ScoutService extends Service {
             if(overlay==null){try(android.database.sqlite.SQLiteDatabase db=ScoutPatrol.openHistory(this)){}overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
             if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
-                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified);}
+                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction);}
             });patrol.start();}
         } catch(Exception e){
             Log.e("DayTradeScout","Overlay failed",e);

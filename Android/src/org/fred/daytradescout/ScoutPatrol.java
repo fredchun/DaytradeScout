@@ -16,7 +16,7 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -290,7 +290,9 @@ final class ScoutPatrol implements AutoCloseable {
                 turnCount.incrementAndGet();
                 final String code=q.symbol,name=q.member.name;final long confirmedTime=z+60;
                 final long lots=q.lots;final boolean volumeVerified=b2.optBoolean("volume_verified");
-                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified);});
+                // Same last completed close used in historical verification, not a hypothetical execution.
+                final double referencePrice=close(s.lastEntry().getValue());
+                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified,cut,referencePrice,direction);});
             }
         }
         if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}
