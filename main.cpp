@@ -21,6 +21,15 @@ public:
         });
 #endif
     }
+    Q_INVOKABLE void openDataAccess() {
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {
+            auto ctx=QNativeInterface::QAndroidApplication::context();
+            if(ctx.isValid()) ctx.callMethod<void>("openDataAccess");
+            return {};
+        });
+#endif
+    }
     Q_INVOKABLE void stopOverlay() {
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {

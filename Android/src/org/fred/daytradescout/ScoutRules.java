@@ -1,0 +1,24 @@
+package org.fred.daytradescout;
+final class ScoutRules {
+    static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
+    static double angle(double previous,double current){return Math.toDegrees(Math.atan(current/.1)-Math.atan(previous/.1));}
+    static int angleLevel(double previous,double current){
+        if(!Double.isFinite(previous)||!Double.isFinite(current)||Math.abs(current)<.10-1e-9||Math.abs(current-previous)<.15-1e-9)return 0;
+        double a=Math.abs(angle(previous,current));return a>=60?3:a>=45?2:a>=30?1:0;
+    }
+    // Normal directional attack only. Fades/DOM alone cannot become attack alerts.
+    static int level(int marketLevel,double m1,double m3,double va,double rs,double room,boolean bb){
+        if(!bb||!Double.isFinite(m1)||!Double.isFinite(m3)||!Double.isFinite(va)||!Double.isFinite(rs)||!Double.isFinite(room)||room<2)return 0;
+        if(marketLevel>=3&&m1>=2.5&&m3>=4&&va>=2.5&&rs>=.5&&room>=3)return 3;
+        if(marketLevel>=2&&m1>=1.5&&m3>=2.5&&va>=1.5&&rs>=.2&&room>=3)return 2;
+        // 2–3pp conditional zone: only a full L3 combination can be reduced to L2.
+        if(marketLevel>=3&&m1>=2.5&&m3>=4&&va>=2.5&&rs>=.5)return 2;
+        return 0;
+    }
+    static int domLevel(long bid,long ask){
+        if(bid<0||ask<0||bid+ask<500||Math.abs(bid-ask)<300)return 0;
+        long small=Math.min(bid,ask),large=Math.max(bid,ask);
+        double ratio=small==0?Double.POSITIVE_INFINITY:(double)large/small;
+        return ratio>9?3:ratio>4?2:0;
+    }
+}

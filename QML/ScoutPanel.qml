@@ -11,7 +11,7 @@ Window {
             anchors.centerIn: parent; width: parent.width - 24; spacing: 12
             Text { text: "當沖偵察機｜浮窗啟動器"; color: "#e7c98d"; font.pixelSize: 18; width: parent.width; wrapMode: Text.Wrap }
             Text { text: dbStatus; color: "#f1e5d2"; font.pixelSize: 13; width: parent.width; wrapMode: Text.Wrap }
-            Text { text: "R1.0 浮窗實測｜行情待接通"; color: "#c8a56a"; font.pixelSize: 13 }
+            Text { text: "R1.0｜120秒龍頭巡邏"; color: "#c8a56a"; font.pixelSize: 13 }
             Rectangle {
                 width: parent.width; height: 44; radius: 4; color: "#30271e"; border.color: "#c8a56a"
                 Text { anchors.centerIn: parent; text: "開啟浮動小雷達"; color: "#efd39b"; font.pixelSize: 17 }
@@ -22,7 +22,12 @@ Window {
                 Text { anchors.centerIn: parent; text: "關閉浮窗"; color: "#e7c98d"; font.pixelSize: 14 }
                 MouseArea { anchors.fill: parent; enabled: Qt.platform.os === "android"; onClicked: overlayBridge.stopOverlay() }
             }
-            Text { text: "首次須允許顯示在其他應用程式上層。"; color: "#aaa"; font.pixelSize: 12; width: parent.width; wrapMode: Text.Wrap }
+            Rectangle {
+                width: parent.width; height: 42; radius: 4; color: "#30271e"; border.color: "#c8a56a"
+                Text { anchors.centerIn: parent; text: "共用 SQL 資料授權"; color: "#efd39b"; font.pixelSize: 15 }
+                MouseArea { anchors.fill: parent; enabled: Qt.platform.os === "android"; onClicked: overlayBridge.openDataAccess() }
+            }
+            Text { text: "首次須允許浮窗；若SQL待核，點上方授權。只讀大富貴資料。"; color: "#aaa"; font.pixelSize: 12; width: parent.width; wrapMode: Text.Wrap }
         }
     }
 }

@@ -19,7 +19,8 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,statusView,summaryView;
+    private TextView clock,mini,badgeView,statusView,summaryView,marketView;
+    private String patrolSummary,patrolMarket,patrolStatus;
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
@@ -91,7 +92,7 @@ final class FloatingWindow {
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);
         summaryView=text("龍頭 —｜達量 —｜例外 —｜警報 0",12,pale);
         summaryView.setPadding(0,dp(3),0,dp(3));body.addView(summaryView);
-        line("加權 —｜櫃買 —");
+        marketView=text("加權 —｜櫃買 —",12,pale);body.addView(marketView);
         statusView=text(current.label(),12,gold);statusView.setPadding(0,dp(7),0,dp(7));body.addView(statusView);
         LinearLayout footer=new LinearLayout(context);
         footer.addView(control("三竹",this::launchMtk),new LinearLayout.LayoutParams(0,dp(32),1));
@@ -159,6 +160,9 @@ final class FloatingWindow {
         handler.removeCallbacks(ticker);handler.removeCallbacks(idleCollapse);
         if(attached){ticker.run();if(!collapsed)scheduleIdle();}
     }
+    void setPatrol(String summary,String market,String status,ScoutStatus.Snapshot snapshot){
+        patrolSummary=summary;patrolMarket=market;patrolStatus=status;setSnapshot(snapshot);
+    }
     void setSnapshot(ScoutStatus.Snapshot snapshot){
         if(Looper.myLooper()!=Looper.getMainLooper()){handler.post(()->setSnapshot(snapshot));return;}
         latestSnapshot=snapshot;
@@ -177,8 +181,9 @@ final class FloatingWindow {
         badgeView.setBackground(shape);
         idleIcon.setAlpha(current.mode==ScoutStatus.Mode.OFF_SESSION?0.43f:current.mode==ScoutStatus.Mode.L2||current.mode==ScoutStatus.Mode.L3?1f:0.78f);
         idleFrame.setContentDescription("展開當沖偵察機："+current.label());
-        statusView.setText(current.label());
-        summaryView.setText("龍頭 —｜達量 —｜例外 —｜警報 "+((long)current.l2+current.l3));
+        statusView.setText(patrolStatus==null?current.label():patrolStatus+"\n"+current.label());
+        summaryView.setText(patrolSummary==null?"龍頭 —｜達量 —｜例外 —｜警報 "+((long)current.l2+current.l3):patrolSummary);
+        if(patrolMarket!=null)marketView.setText(patrolMarket);
         background();
     }
     private void cycleOpacity(){opacity=opacity==208?160:opacity==160?240:208;background();}

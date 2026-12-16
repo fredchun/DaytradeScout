@@ -8,6 +8,7 @@ import android.widget.Toast;
 public class ScoutService extends Service {
     static final String SHOW="org.fred.daytradescout.SHOW", STOP="org.fred.daytradescout.STOP";
     private FloatingWindow overlay;
+    private ScoutPatrol patrol;
     // Reserved for verified live engine integration; currently no live producer.
     void publishSnapshot(ScoutStatus.Snapshot snapshot){
         new Handler(Looper.getMainLooper()).post(()->{if(overlay!=null)overlay.setSnapshot(snapshot);});
@@ -24,10 +25,11 @@ public class ScoutService extends Service {
             PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ScoutService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             PendingIntent open=PendingIntent.getActivity(this,2,new Intent(this,ScoutActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder nb=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
-            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("浮窗實測｜尚未接通即時行情").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"關閉",stop);
+            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"關閉",stop);
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
             if(overlay==null){overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
+            if(patrol==null){patrol=new ScoutPatrol(this,(summary,market,status,snapshot)->{if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);});patrol.start();}
         } catch(Exception e){
             Log.e("DayTradeScout","Overlay failed",e);
             Toast.makeText(this,"浮窗啟動失敗："+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();
@@ -36,6 +38,7 @@ public class ScoutService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy(){
+        if(patrol!=null){patrol.close();patrol=null;}
         if(overlay!=null){overlay.close();overlay=null;}
         if(Build.VERSION.SDK_INT>=24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true);
         super.onDestroy();

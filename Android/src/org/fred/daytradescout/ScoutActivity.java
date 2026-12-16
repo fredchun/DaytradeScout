@@ -38,5 +38,8 @@ public class ScoutActivity extends QtActivity {
             Toast.makeText(this,"浮窗服務啟動失敗："+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();
         }
     }
+    public void openDataAccess(){
+        try{if(android.os.Build.VERSION.SDK_INT>=30&&!android.os.Environment.isExternalStorageManager())startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));else Toast.makeText(this,"已有共用資料讀取授權",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"請在系統設定允許共用資料存取",Toast.LENGTH_LONG).show();}
+    }
     public void stopScoutOverlay() {pendingOverlay=false;stopService(new Intent(this,ScoutService.class));}
 }
