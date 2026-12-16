@@ -1,0 +1,22 @@
+name: Clean obsolete Scout artifacts
+on:
+  push:
+    branches: [maintenance/cleanup-20261216-2]
+    paths: ['.github/workflows/cleanup-20261216-2.yml']
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Remove only explicitly identified old artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for id in 16953011346 16952446856 16951336995 16950148331 16947926255; do
+            gh api --method DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"
+            echo "Deleted old artifact $id"
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id,.name,.size_in_bytes] | @tsv'
