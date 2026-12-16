@@ -299,16 +299,16 @@ public final class HistoryActivity extends Activity {
             double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
             for(JSONArray a:new JSONArray[]{orig,ext})for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
             if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"無可繪製行情",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
-            // Preserve the original frozen chart and its scale; the comparison panel has its own range.
+            // Preserve the frozen chart; compare at identical absolute timestamps, with no time shifting.
             long originalStart=start,originalEnd=end;double originalLo=lo,originalHi=hi,originalMaxv=maxv;
             for(int j=0;j<2;j++){
                 float top=j*h+dp(36),bottom=(j+1)*h-dp(45),volEnd=(j+1)*h-dp(19),volStart=bottom+dp(3);if(bottom<=top||volEnd<=volStart)continue;
                 JSONArray a=j==0?orig:(lowerEventId==event.id?lowerBars:ext),m=j==0?arr(event.original,"market"):new JSONArray();
                 String title=j==0?"01 原始凍結 / ORIGINAL":"02 "+lowerLabel;
                 if(j==1){
+                    start=originalStart;end=originalEnd;
                     if(a.length()>0){
-                        long last=time(a.optJSONObject(a.length()-1))+60;
-                        start=whole?op:Math.max(op,Math.min(close-1800,last-1800));end=whole?close:start+1800;
+                        // Lower panel uses precisely the same session window as the upper panel.
                         double l=Double.POSITIVE_INFINITY,u=Double.NEGATIVE_INFINITY,vmax=1;
                         for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){
                             for(String key:new String[]{"l","h","upper","lower"}){double v=num(b,key);if(Double.isFinite(v)){l=Math.min(l,v);u=Math.max(u,v);}}
@@ -334,7 +334,19 @@ public final class HistoryActivity extends Activity {
                 if(event.cut>=start&&event.cut<=end){float xx=x(event.cut);line(c,xx,top,xx,volEnd,GOLD,1.5f);text(c,dt(event.cut).format(HMS),Math.min(right-dp(48),Math.max(left,xx-dp(24))),top+dp(11),GOLD,10);}
                 if(cursor!=null&&cursor>=start&&cursor<=end)line(c,x(cursor),top,x(cursor),volEnd,WHITE,1);
                 if(selected!=null){for(JSONObject b:rows(a))if(time(b)<=time(selected))cumulative+=num(b,"v");text(c,dt(time(selected)).format(HM)+" C "+price(num(selected,"c"))+"  "+(cursor==null?"累計 "+lots(cumulative):"量 "+lots(num(selected,"v")))+"張",left,j*h+dp(29),WHITE,11);}
-                if(a.length()==0)text(c,j==1?"點下圖標題重試":"尚無資料",left+dp(25),top+(bottom-top)/2,GRAY,13);
+                if(j==1){
+                    boolean visible=false;for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<end){visible=true;break;}
+                    if(!visible){
+                        String note=a.length()==0?"尚無1分K｜點標題重試":"本時段尚無行情｜點標題更新";
+                        text(c,note,left+dp(8),top+(bottom-top)/2,GRAY,12);
+                    }else if(a.length()>0){
+                        long latest=time(a.optJSONObject(a.length()-1))+60;
+                        if(latest<event.cut&&latest<end){
+                            float tx=Math.max(left,Math.min(right-dp(110),x(Math.max(start,latest))+dp(6)));
+                            text(c,"後續行情待補",tx,top+dp(26),GRAY,11);
+                        }
+                    }
+                }else if(a.length()==0)text(c,"尚無資料",left+dp(25),top+(bottom-top)/2,GRAY,13);
             }
             start=originalStart;end=originalEnd;
         }
