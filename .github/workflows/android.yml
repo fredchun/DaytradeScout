@@ -142,7 +142,7 @@ jobs:
           keytool -exportcert -keystore "$key" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" -file "$RUNNER_TEMP/scout-cert.der"
           pin="$(sha256sum "$RUNNER_TEMP/scout-cert.der" | cut -d' ' -f1)"
           if [ "$mode" = permanent ]; then
-            test "$pin" = "6afcde53b632568fcb3a3c520765457bf05ba8d2e679c6e77f8cfb9b4fec2dcf" || { echo "::error::DayTradeScout permanent signing certificate mismatch"; exit 1; }
+            test "$pin" = "35747cc62d231d550923375edcd4c27559be067fd3db08fdf7e3f75a5c4c4f1b" || { echo "::error::DayTradeScout permanent signing certificate mismatch"; exit 1; }
             if [ -n "$SIGNING_CERT_SHA256" ]; then
               test "$pin" = "${SIGNING_CERT_SHA256,,}" || { echo "::error::Signing identity differs from pinned certificate"; exit 1; }
             fi
