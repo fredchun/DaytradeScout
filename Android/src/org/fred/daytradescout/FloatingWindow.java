@@ -19,7 +19,8 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,statusView,summaryView,marketView,sourceView;
+    private TextView clock,mini,badgeView,statusView,summaryView,marketView,sourceView,turnView;
+    private final java.util.ArrayDeque<String> recentTurns=new java.util.ArrayDeque<>();
     private String patrolSummary,patrolMarket,patrolStatus;
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
@@ -48,20 +49,10 @@ final class FloatingWindow {
     }
     private void background(){
         GradientDrawable bg=new GradientDrawable();
-        int edge=gold,alpha=105;
-        if(collapsed){
-            switch(current.mode){
-                case OFF_SESSION:edge=0x80958254;alpha=90;break;
-                case TRIAL_ONLY:case FEED_STALE:edge=0xff97856b;alpha=135;break;
-                case STANDBY:edge=0xffe7c47c;alpha=130;break;
-                case SCANNING:edge=0xffffe3a2;alpha=170;break;
-                case L2:edge=0xffff9b36;alpha=230;break;
-                case L3:edge=0xffff4039;alpha=240;break;
-            }
-        }
+        int edge=gold,alpha=130;
         bg.setColor(Color.argb(collapsed?alpha:opacity,15,15,15));
         bg.setCornerRadius(dp(collapsed?12:5));
-        bg.setStroke(dp(collapsed&&(current.mode==ScoutStatus.Mode.L2||current.mode==ScoutStatus.Mode.L3)?2:1),edge);
+        bg.setStroke(dp(1),edge);
         root.setBackground(bg);
     }
     private TextView control(String label,Runnable action){
@@ -90,11 +81,12 @@ final class FloatingWindow {
         mini=control("－",this::toggle);header.addView(mini,new LinearLayout.LayoutParams(dp(34),dp(34)));
         header.addView(control("×",this::requestStop),new LinearLayout.LayoutParams(dp(34),dp(34)));root.addView(header);
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);
-        summaryView=text("龍頭 —｜達量 —｜例外 —｜警報 0",12,pale);
+        summaryView=text("龍頭 —｜達量 —｜新拐點 —",12,pale);
         summaryView.setPadding(0,dp(3),0,dp(3));body.addView(summaryView);
+        turnView=text("",14,gold);turnView.setPadding(0,dp(6),0,dp(6));turnView.setVisibility(View.GONE);body.addView(turnView);
         marketView=text("加權 —｜櫃買 —",12,pale);body.addView(marketView);
         sourceView=control("成交量："+ScoutPatrol.selectedSource(context)+" ⇄",this::toggleVolumeSource);body.addView(sourceView,new LinearLayout.LayoutParams(-1,dp(28)));
-        statusView=text(current.label(),12,gold);statusView.setPadding(0,dp(7),0,dp(7));body.addView(statusView);
+        statusView=text("巡邏待命",12,gold);statusView.setPadding(0,dp(7),0,dp(7));body.addView(statusView);
         LinearLayout footer=new LinearLayout(context);
         footer.addView(control("三竹",this::launchMtk),new LinearLayout.LayoutParams(0,dp(32),1));
         footer.addView(control("Yahoo",this::launchYahoo),new LinearLayout.LayoutParams(0,dp(32),1));
@@ -173,6 +165,14 @@ final class FloatingWindow {
         handler.removeCallbacks(ticker);
         if(attached)ticker.run();
     }
+    void showTurn(String code,String name,double angle,String confirmed,long lots,boolean volumeVerified){
+        if(!attached)return;
+        String item=code+" "+name+"  "+String.format(Locale.TAIWAN,"%+.1f°",angle)+"\n"+confirmed+"｜總量 "+lots+"張"+(volumeVerified?"":"｜分K量待核");
+        recentTurns.addFirst(item);while(recentTurns.size()>4)recentTurns.removeLast();
+        turnView.setText("發現拐點\n"+android.text.TextUtils.join("\n",recentTurns));turnView.setVisibility(View.VISIBLE);
+        setCollapsed(false);refreshStatus();
+        root.post(()->{if(attached){clamp();update();}});
+    }
     void setPatrol(String summary,String market,String status,ScoutStatus.Snapshot snapshot){
         patrolSummary=summary;patrolMarket=market;patrolStatus=status;setSnapshot(snapshot);
     }
@@ -183,19 +183,11 @@ final class FloatingWindow {
     }
     private void refreshStatus(){
         current=ScoutStatus.resolve(System.currentTimeMillis(),latestSnapshot);
-        String mark=current.badge();
-        badgeView.setText(mark);badgeView.setVisibility(mark.isEmpty()?View.GONE:View.VISIBLE);
-        int badgeColor=0xff77634a;
-        if(current.mode==ScoutStatus.Mode.L3)badgeColor=0xffbc201d;
-        else if(current.mode==ScoutStatus.Mode.L2)badgeColor=0xffae550c;
-        else if(current.mode==ScoutStatus.Mode.SCANNING)badgeColor=0xff8b6b20;
-        else if(current.mode==ScoutStatus.Mode.STANDBY)badgeColor=0xff64502c;
-        GradientDrawable shape=new GradientDrawable();shape.setColor(badgeColor);shape.setCornerRadius(dp(8));
-        badgeView.setBackground(shape);
-        idleIcon.setAlpha(current.mode==ScoutStatus.Mode.OFF_SESSION?0.43f:current.mode==ScoutStatus.Mode.L2||current.mode==ScoutStatus.Mode.L3?1f:0.78f);
-        idleFrame.setContentDescription("展開當沖偵察機："+current.label());
-        statusView.setText(patrolStatus==null?current.label():patrolStatus+"\n"+current.label());
-        summaryView.setText(patrolSummary==null?"龍頭 —｜達量 —｜例外 —｜警報 "+((long)current.l2+current.l3):patrolSummary);
+        badgeView.setVisibility(View.GONE);
+        idleIcon.setAlpha(0.78f);
+        idleFrame.setContentDescription("展開當沖偵察機");
+        statusView.setText(patrolStatus==null?"巡邏待命":patrolStatus);
+        summaryView.setText(patrolSummary==null?"龍頭 —｜達量 —｜新拐點 —":patrolSummary);
         if(patrolMarket!=null)marketView.setText(patrolMarket);
         background();
     }

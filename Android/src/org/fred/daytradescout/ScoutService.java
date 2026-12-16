@@ -30,7 +30,10 @@ public class ScoutService extends Service {
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
             if(overlay==null){overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
-            if(patrol==null){patrol=new ScoutPatrol(this,(summary,market,status,snapshot)->{if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);});patrol.start();}
+            if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
+                @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
+                @Override public void turn(String code,String name,double angle,String confirmed,long lots,boolean volumeVerified){if(overlay!=null)overlay.showTurn(code,name,angle,confirmed,lots,volumeVerified);}
+            });patrol.start();}
         } catch(Exception e){
             Log.e("DayTradeScout","Overlay failed",e);
             Toast.makeText(this,"浮窗啟動失敗："+e.getClass().getSimpleName(),Toast.LENGTH_LONG).show();
