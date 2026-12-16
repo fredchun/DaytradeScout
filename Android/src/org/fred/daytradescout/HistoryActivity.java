@@ -24,6 +24,13 @@ public final class HistoryActivity extends Activity {
     private static final ZoneId TW=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter STAMP=DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss",Locale.TAIWAN), HM=DateTimeFormatter.ofPattern("HH:mm"), HMS=DateTimeFormatter.ofPattern("HH:mm:ss");
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    // Separate read-only comparison feed; never edits the original event or checks table.
+    private final ExecutorService lowerWorker=Executors.newSingleThreadExecutor();
+    private java.util.concurrent.Future<?> lowerTask;
+    private volatile long lowerGeneration=0;
+    private long lowerEventId=-1;
+    private JSONArray lowerBars=new JSONArray();
+    private String lowerLabel="尚無資料";
     private SQLiteDatabase db;
     private EditText symbol;
     private TextView info,status;
@@ -137,8 +144,50 @@ public final class HistoryActivity extends Activity {
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
-            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;updateInfo();chart.invalidate();
+            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;updateInfo();chart.invalidate();loadLower(e,false);
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
+    }
+    private void loadLower(Event e,boolean force){
+        if(e==null)return;
+        if(!force&&lowerEventId==e.id)return;
+        lowerEventId=e.id;final long generation=++lowerGeneration;
+        if(lowerTask!=null)lowerTask.cancel(true);
+        lowerBars=arr(e.external,"stock");lowerLabel=lowerBars.length()>0?"已存1分K":"讀取1分K…";
+        chart.invalidate();
+        if(e.kind.equals("DEMO")||e.kind.equals("REPLAY")){lowerLabel=e.kind.equals("DEMO")?"模擬1分K":"回放1分K";return;}
+        final String sym=e.symbol,d=day(e.cut),source=ScoutPatrol.selectedSource(this);
+        lowerTask=lowerWorker.submit(()->{
+            if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
+            JSONArray result=null;String label="";String error="";
+            long t=now();ZonedDateTime z=dt(t);int minute=z.getHour()*60+z.getMinute();
+            if(d.equals(day(t))&&z.getDayOfWeek().getValue()<=5&&minute>=540&&minute<810){
+                try{
+                    Feed feed=ScoutPatrol.captureLive(this,sym,source);
+                    result=bands(slice(feed.bars,d,feed.received,60));
+                    if(result.length()==0)throw new IOException("無已完成1分K");
+                    long age=now()-time(result.getJSONObject(result.length()-1))-60;
+                    if(age<0||age>120)throw new IOException("即時行情過期 "+age+"秒");
+                    label="PChome 1分K｜"+source+"量";
+                }catch(Exception ex){result=null;error=ex.getMessage();}
+            }
+            if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
+            if(result==null){
+                try{
+                    Feed feed=fetch(sym,"1m");
+                    result=slice(bands(feed.bars),d,feed.received,60);
+                    if(result.length()==0)throw new IOException("指定交易日無1分K");
+                    long age=now()-time(result.getJSONObject(result.length()-1))-60;
+                    label="Yahoo 1分K"+(d.equals(day(now()))&&age>120?"｜延遲 "+Math.max(1,age/60)+"分":"｜歷史");
+                }catch(Exception ex){result=null;error=ex.getMessage();}
+            }
+            final JSONArray data=result;final String title=label;final String fail=error;
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing()||generation!=lowerGeneration||event==null||event.id!=e.id)return;
+                if(data!=null){lowerBars=data;lowerLabel=title;}
+                else lowerLabel=lowerBars.length()>0?"已存1分K｜更新失敗":"1分K待核："+(fail==null?"來源暫無資料":fail);
+                chart.invalidate();
+            });
+        });
     }
     private void updateInfo(){
         if(event==null)return;
@@ -232,8 +281,9 @@ public final class HistoryActivity extends Activity {
         pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=EXPORT)return;try{if(result==RESULT_OK&&data!=null&&pendingCsv!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException("無法寫入");out.write(pendingCsv);}message("已匯出 "+pendingName);}}catch(Exception e){message("匯出失敗："+e.getMessage());}finally{pendingCsv=null;}}
-    @Override protected void onDestroy(){worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
+    @Override protected void onDestroy(){lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
     private final class Chart extends View{
+        private long lowerStart,lowerEnd;
         final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);long start,end;float left,right;
         Chart(){super(HistoryActivity.this);setLayerType(View.LAYER_TYPE_SOFTWARE,null);}
         private float x(long t){return left+(right-left)*(t-start)/(float)Math.max(60,end-start);}
@@ -249,9 +299,25 @@ public final class HistoryActivity extends Activity {
             double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
             for(JSONArray a:new JSONArray[]{orig,ext})for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
             if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"無可繪製行情",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
+            // Preserve the original frozen chart and its scale; the comparison panel has its own range.
+            long originalStart=start,originalEnd=end;double originalLo=lo,originalHi=hi,originalMaxv=maxv;
             for(int j=0;j<2;j++){
                 float top=j*h+dp(36),bottom=(j+1)*h-dp(45),volEnd=(j+1)*h-dp(19),volStart=bottom+dp(3);if(bottom<=top||volEnd<=volStart)continue;
-                JSONArray a=j==0?orig:ext,m=arr(j==0?event.original:event.external,"market");String title=j==0?"01 原始凍結 / ORIGINAL":"02 "+(event.external==null?"待核 / PENDING":event.source);
+                JSONArray a=j==0?orig:(lowerEventId==event.id?lowerBars:ext),m=j==0?arr(event.original,"market"):new JSONArray();
+                String title=j==0?"01 原始凍結 / ORIGINAL":"02 "+lowerLabel;
+                if(j==1){
+                    if(a.length()>0){
+                        long last=time(a.optJSONObject(a.length()-1))+60;
+                        start=whole?op:Math.max(op,Math.min(close-1800,last-1800));end=whole?close:start+1800;
+                        double l=Double.POSITIVE_INFINITY,u=Double.NEGATIVE_INFINITY,vmax=1;
+                        for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){
+                            for(String key:new String[]{"l","h","upper","lower"}){double v=num(b,key);if(Double.isFinite(v)){l=Math.min(l,v);u=Math.max(u,v);}}
+                            double v=num(b,"v");if(Double.isFinite(v))vmax=Math.max(vmax,v);
+                        }
+                        if(Double.isFinite(l)&&Double.isFinite(u)){double p=Math.max(.01,(u-l)*.08);lo=l-p;hi=u+p;maxv=vmax;}
+                    }
+                    lowerStart=start;lowerEnd=end;
+                }
                 text(c,title,left,j*h+dp(14),GOLD,13);
                 for(int k=0;k<=2;k++){float yy=top+(bottom-top)*k/2;line(c,left,yy,right,yy,0xff303030,1);text(c,price(hi-(hi-lo)*k/2),right+dp(3),yy+dp(4),GRAY,10);}
                 for(int k=0;k<5;k++){long t=start+(end-start)*k/4;float xx=x(t);line(c,xx,top,xx,volEnd,0xff242428,1);text(c,dt(t).format(HM),Math.max(0,xx-dp(15)),(j+1)*h-dp(4),GRAY,9);}
@@ -268,10 +334,11 @@ public final class HistoryActivity extends Activity {
                 if(event.cut>=start&&event.cut<=end){float xx=x(event.cut);line(c,xx,top,xx,volEnd,GOLD,1.5f);text(c,dt(event.cut).format(HMS),Math.min(right-dp(48),Math.max(left,xx-dp(24))),top+dp(11),GOLD,10);}
                 if(cursor!=null&&cursor>=start&&cursor<=end)line(c,x(cursor),top,x(cursor),volEnd,WHITE,1);
                 if(selected!=null){for(JSONObject b:rows(a))if(time(b)<=time(selected))cumulative+=num(b,"v");text(c,dt(time(selected)).format(HM)+" C "+price(num(selected,"c"))+"  "+(cursor==null?"累計 "+lots(cumulative):"量 "+lots(num(selected,"v")))+"張",left,j*h+dp(29),WHITE,11);}
-                if(a.length()==0)text(c,"尚無資料",left+dp(25),top+(bottom-top)/2,GRAY,13);
+                if(a.length()==0)text(c,j==1?"點下圖標題重試":"尚無資料",left+dp(25),top+(bottom-top)/2,GRAY,13);
             }
+            start=originalStart;end=originalEnd;
         }
-        @Override public boolean onTouchEvent(android.view.MotionEvent e){if(event==null||right<=left)return false;int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_UP){float xx=Math.max(left,Math.min(right,e.getX()));cursor=((start+(long)((xx-left)/(right-left)*(end-start)))/60)*60;invalidate();if(a==MotionEvent.ACTION_UP)performClick();return true;}return false;}
+        @Override public boolean onTouchEvent(android.view.MotionEvent e){if(event==null||right<=left)return false;int a=e.getActionMasked();if(a==MotionEvent.ACTION_DOWN||a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_UP){if(e.getY()>=getHeight()/2f&&e.getY()<getHeight()/2f+dp(20)){if(a==MotionEvent.ACTION_UP)loadLower(event,true);return true;}float xx=Math.max(left,Math.min(right,e.getX()));boolean lower=e.getY()>=getHeight()/2f&&lowerEnd>lowerStart;long st=lower?lowerStart:start,en=lower?lowerEnd:end;cursor=((st+(long)((xx-left)/(right-left)*(en-st)))/60)*60;invalidate();if(a==MotionEvent.ACTION_UP)performClick();return true;}return false;}
         @Override public boolean performClick(){super.performClick();return true;}
     }
 }
