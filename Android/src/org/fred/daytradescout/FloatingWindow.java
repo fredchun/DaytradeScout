@@ -99,7 +99,10 @@ final class FloatingWindow {
         chartButton=control("看圖驗證",this::launchHistory);chartButton.setTextSize(17);
         yahooButton=control("Yahoo",this::launchYahoo);yahooButton.setTextSize(17);
         footer.addView(chartButton,new LinearLayout.LayoutParams(0,dp(44),1));
-        footer.addView(yahooButton,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(footer);
+        footer.addView(yahooButton,new LinearLayout.LayoutParams(0,dp(44),1));
+        // Historical review is independent of live patrol and confirmed turn selection.
+        TextView reviewButton=control("盤後複盤",this::launchAllHistory);reviewButton.setTextSize(17);
+        footer.addView(reviewButton,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(footer);
         options=new LinearLayout(context);options.setOrientation(LinearLayout.VERTICAL);options.setVisibility(View.GONE);
         options.addView(control("成交量來源切換",this::toggleVolumeSource),new LinearLayout.LayoutParams(-1,dp(36)));
         options.addView(control("透明度",this::cycleOpacity),new LinearLayout.LayoutParams(-1,dp(36)));
