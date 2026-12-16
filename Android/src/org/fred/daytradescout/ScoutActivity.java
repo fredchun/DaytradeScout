@@ -1,11 +1,14 @@
 package org.fred.daytradescout;
 import android.content.Intent;
+import android.app.AlertDialog;
+import android.view.KeyEvent;
 import android.net.Uri;
 import android.provider.Settings;
 import android.widget.Toast;
 import org.qtproject.qt.android.bindings.QtActivity;
 public class ScoutActivity extends QtActivity {
     private boolean pendingOverlay = false;
+    private AlertDialog exitDialog;
     public void openScoutOverlay() {
         if(!Settings.canDrawOverlays(this)) {
             if(pendingOverlay) return;
@@ -41,5 +44,31 @@ public class ScoutActivity extends QtActivity {
     public void openDataAccess(){
         try{if(android.os.Build.VERSION.SDK_INT>=30&&!android.os.Environment.isExternalStorageManager())startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));else Toast.makeText(this,"已有共用資料讀取授權",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"請在系統設定允許共用資料存取",Toast.LENGTH_LONG).show();}
     }
-    public void stopScoutOverlay() {pendingOverlay=false;stopService(new Intent(this,ScoutService.class));}
+    public void stopScoutOverlay() {confirmExit(false);}
+    private void confirmExit(boolean back){
+        if(isFinishing()||isDestroyed()||(exitDialog!=null&&exitDialog.isShowing()))return;
+        AlertDialog.Builder b=new AlertDialog.Builder(this)
+            .setTitle("確定結束當沖偵察機？")
+            .setMessage("結束將停止浮窗及背景巡邏，已儲存的歷史資料不會刪除。")
+            .setNegativeButton("取消",null)
+            .setPositiveButton("確定結束",(dialog,which)->{
+                pendingOverlay=false;
+                stopService(new Intent(this,ScoutService.class));
+                if(back)finishAndRemoveTask();
+            });
+        if(back)b.setNeutralButton("返回桌面（繼續巡邏）",(dialog,which)->moveTaskToBack(true));
+        exitDialog=b.create();exitDialog.show();
+    }
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        if(e.getKeyCode()==KeyEvent.KEYCODE_BACK){
+            if(e.getAction()==KeyEvent.ACTION_UP&&!e.isCanceled())confirmExit(true);
+            return true;
+        }
+        return super.dispatchKeyEvent(e);
+    }
+    @Override public void onBackPressed(){confirmExit(true);}
+    @Override protected void onDestroy(){
+        if(exitDialog!=null){exitDialog.dismiss();exitDialog=null;}
+        super.onDestroy();
+    }
 }

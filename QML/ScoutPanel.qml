@@ -19,7 +19,7 @@ Window {
             }
             Rectangle {
                 width: parent.width; height: 36; radius: 4; color: "#1e1e1e"; border.color: "#826f4d"
-                Text { anchors.centerIn: parent; text: "關閉浮窗"; color: "#e7c98d"; font.pixelSize: 14 }
+                Text { anchors.centerIn: parent; text: "結束偵察機（需確認）"; color: "#e7c98d"; font.pixelSize: 14 }
                 MouseArea { anchors.fill: parent; enabled: Qt.platform.os === "android"; onClicked: overlayBridge.stopOverlay() }
             }
             Rectangle {

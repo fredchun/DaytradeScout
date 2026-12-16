@@ -28,7 +28,7 @@ final class FloatingWindow {
     private WindowManager.LayoutParams params;
     private boolean attached=false,collapsed=false;
     private int opacity=208;
-    private final Runnable idleCollapse=()->setCollapsed(true);
+    private LinearLayout exitConfirm;
     private final int gold=0xffd6b77c, pale=0xffe8dfcf;
     private final Runnable ticker=new Runnable(){public void run(){
         if(!attached)return;
@@ -66,7 +66,7 @@ final class FloatingWindow {
     }
     private TextView control(String label,Runnable action){
         TextView t=text(label,13,gold);t.setGravity(Gravity.CENTER);t.setMinHeight(dp(32));
-        t.setPadding(dp(4),0,dp(4),0);t.setOnClickListener(v->{scheduleIdle();action.run();});return t;
+        t.setPadding(dp(4),0,dp(4),0);t.setOnClickListener(v->action.run());return t;
     }
     private void line(String value){
         TextView t=text(value,12,pale);t.setPadding(0,dp(3),0,dp(3));body.addView(t,new LinearLayout.LayoutParams(-1,-2));
@@ -88,7 +88,7 @@ final class FloatingWindow {
         TextView title=text("當沖偵察機",14,gold);header.addView(title,new LinearLayout.LayoutParams(0,dp(34),1));
         clock=text("",11,pale);header.addView(clock,new LinearLayout.LayoutParams(-2,dp(34)));
         mini=control("－",this::toggle);header.addView(mini,new LinearLayout.LayoutParams(dp(34),dp(34)));
-        header.addView(control("×",stop),new LinearLayout.LayoutParams(dp(34),dp(34)));root.addView(header);
+        header.addView(control("×",this::requestStop),new LinearLayout.LayoutParams(dp(34),dp(34)));root.addView(header);
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);
         summaryView=text("龍頭 —｜達量 —｜例外 —｜警報 0",12,pale);
         summaryView.setPadding(0,dp(3),0,dp(3));body.addView(summaryView);
@@ -100,7 +100,18 @@ final class FloatingWindow {
         footer.addView(control("Yahoo",this::launchYahoo),new LinearLayout.LayoutParams(0,dp(32),1));
         footer.addView(control("歷史",this::launchHistory),new LinearLayout.LayoutParams(0,dp(32),1));
         footer.addView(control("透明度",this::cycleOpacity),new LinearLayout.LayoutParams(0,dp(32),1));
-        body.addView(footer);root.addView(body);
+        body.addView(footer);
+        exitConfirm=new LinearLayout(context);exitConfirm.setOrientation(LinearLayout.VERTICAL);
+        exitConfirm.setPadding(dp(5),dp(7),dp(5),dp(5));
+        TextView ask=text("確定結束當沖偵察機？\n結束後將停止背景巡邏。",13,gold);
+        exitConfirm.addView(ask,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout choices=new LinearLayout(context);
+        choices.addView(control("取消",()->exitConfirm.setVisibility(View.GONE)),new LinearLayout.LayoutParams(0,dp(40),1));
+        TextView confirm=control("確定結束",()->{exitConfirm.setVisibility(View.GONE);stop.run();});
+        confirm.setTextColor(0xffff8877);
+        choices.addView(confirm,new LinearLayout.LayoutParams(0,dp(40),1));exitConfirm.addView(choices);
+        exitConfirm.setVisibility(View.GONE);body.addView(exitConfirm);
+        root.addView(body);
         int screen=context.getResources().getDisplayMetrics().widthPixels;
         params=new WindowManager.LayoutParams(Math.min(dp(320),Math.max(dp(180),screen-dp(16))),WindowManager.LayoutParams.WRAP_CONTENT,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=Math.max(0,screen-params.width-dp(8));params.y=dp(100);
@@ -109,14 +120,13 @@ final class FloatingWindow {
         wm.addView(root,params);attached=true;ticker.run();
     }
     private void installDrag(View view,boolean expandOnTap){
-        view.setOnClickListener(v->{if(expandOnTap)setCollapsed(false);else scheduleIdle();});
+        view.setOnClickListener(v->{if(expandOnTap)setCollapsed(false);});
         view.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int px,py;boolean dragged;
             final int slop=ViewConfiguration.get(context).getScaledTouchSlop();
             public boolean onTouch(View v,MotionEvent e){
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
-                        handler.removeCallbacks(idleCollapse);
                         x=e.getRawX();y=e.getRawY();px=params.x;py=params.y;dragged=false;return true;
                     case MotionEvent.ACTION_MOVE:
                         float dx=e.getRawX()-x,dy=e.getRawY()-y;
@@ -125,17 +135,18 @@ final class FloatingWindow {
                         return true;
                     case MotionEvent.ACTION_UP:
                         if(!dragged)v.performClick();
-                        scheduleIdle();return true;
-                    case MotionEvent.ACTION_CANCEL:scheduleIdle();return true;
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:return true;
                     default:return false;
                 }
             }
         });
     }
-    // This R1.0 UI has no connected live warning feed. Idle timeout is a UI-only behavior.
-    private void scheduleIdle(){
-        handler.removeCallbacks(idleCollapse);
-        if(attached && !collapsed)handler.postDelayed(idleCollapse,20000);
+    // Only the user can collapse the overlay; no idle timer.
+    void requestStop(){
+        if(!attached)return;
+        setCollapsed(false);
+        exitConfirm.setVisibility(View.VISIBLE);
     }
     private void clamp(){
         int w=context.getResources().getDisplayMetrics().widthPixels,h=context.getResources().getDisplayMetrics().heightPixels;
@@ -150,6 +161,7 @@ final class FloatingWindow {
         boolean right=params.x+params.width/2>screen/2;
         int oldRight=params.x+params.width;
         collapsed=value;
+        if(collapsed&&exitConfirm!=null)exitConfirm.setVisibility(View.GONE);
         root.setPadding(dp(collapsed?3:8),dp(collapsed?3:4),dp(collapsed?3:8),dp(collapsed?3:4));
         idleFrame.setVisibility(collapsed?View.VISIBLE:View.GONE);
         header.setVisibility(collapsed?View.GONE:View.VISIBLE);
@@ -158,8 +170,8 @@ final class FloatingWindow {
         params.height=collapsed?dp(48):WindowManager.LayoutParams.WRAP_CONTENT;
         if(right)params.x=oldRight-params.width;
         background();clamp();update();
-        handler.removeCallbacks(ticker);handler.removeCallbacks(idleCollapse);
-        if(attached){ticker.run();if(!collapsed)scheduleIdle();}
+        handler.removeCallbacks(ticker);
+        if(attached)ticker.run();
     }
     void setPatrol(String summary,String market,String status,ScoutStatus.Snapshot snapshot){
         patrolSummary=summary;patrolMarket=market;patrolStatus=status;setSnapshot(snapshot);
@@ -197,7 +209,7 @@ final class FloatingWindow {
         }catch(Exception e){Toast.makeText(context,"無法開啟三竹",Toast.LENGTH_SHORT).show();}
     }
     private void launchHistory(){
-        try{setCollapsed(true);context.startActivity(new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        try{context.startActivity(new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
         catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
     }
     private void launchYahoo(){

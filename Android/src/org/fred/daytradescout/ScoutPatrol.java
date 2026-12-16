@@ -172,6 +172,17 @@ final class ScoutPatrol implements AutoCloseable {
         if(now()-v.ts>30||Math.abs(v.price-q.price)>1e-6||Math.abs(v.ts-q.observed)>65||now()-q.received>25)throw new IOException("成交與五檔快照未吻合");
         return v;
     }
+    static HistoryActivity.Feed captureLive(Context context,String symbol,String source)throws Exception{
+        if(symbol==null||!symbol.matches("[1-9][0-9]{3}\\.(TW|TWO)"))throw new IOException("請輸入上市櫃完整股票代號");
+        String code=symbol.substring(0,4);
+        try(ScoutPatrol reader=new ScoutPatrol(context,(summary,market,status,snapshot)->{})){
+            Quote q=quote(new Member(code,code,symbol.endsWith(".TWO")?"TPEX":"TWSE"));
+            if(!symbol.equals(q.symbol))throw new IOException("股票市場別不符："+q.symbol);
+            HistoryActivity.Feed feed=reader.minuteFeed(q,source,now()+25);
+            feed.evidence.put("quote_ref",q.ref).put("quote_lots",q.lots);
+            return feed;
+        }
+    }
     private HistoryActivity.Feed minuteFeed(Quote q,String source,long deadline)throws Exception{
         PchomeMinute.Snapshot pc=PchomeMinute.fetch(q.member.code,deadline*1000);
         TreeMap<Long,Trade> trades=tradeRows(q);

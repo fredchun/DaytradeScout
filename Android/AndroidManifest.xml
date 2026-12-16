@@ -26,6 +26,7 @@
         android:icon="@mipmap/scout_icon"
         android:roundIcon="@mipmap/scout_icon"
         android:requestLegacyExternalStorage="true"
+        android:enableOnBackInvokedCallback="false"
         android:allowBackup="true"
         android:fullBackupOnly="false">
         <activity

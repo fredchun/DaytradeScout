@@ -165,10 +165,17 @@ public final class HistoryActivity extends Activity {
     private String input(){try{return normalized(symbol.getText().toString());}catch(Exception e){message(e.getMessage());return null;}}
     private void capture(){
         String sym=input();if(sym==null)return;
-        run(()->{Feed s=fetch(sym,"1m"),m=null;String error="";try{m=fetch("^TWII","5m");}catch(Exception ex){error=ex.getMessage();}
-            long cut=now();String d=day(cut);JSONArray stock=slice(bands(s.bars),d,s.received,60),market=m==null?new JSONArray():slice(m.bars,d,m.received,300);
+        final String source=ScoutPatrol.selectedSource(this);
+        run(()->{Feed s=ScoutPatrol.captureLive(this,sym,source),m=null;String error="";long cut=now();String d=day(cut);
+            JSONArray stock=slice(bands(s.bars),d,s.received,60);
             if(stock.length()==0)throw new IOException("今日尚無完整1分K");
-            Result a=new Result();a.kind="MANUAL";a.symbol=sym;a.cut=cut;a.original=payload(stock,market,s,m,d,"Yahoo").put("market_error",error);a.message="人工取樣已凍結｜非警報"+(market.length()==0?"｜大盤待補":"")+"｜量暫按股÷1000";return a;});
+            long age=cut-time(stock.getJSONObject(stock.length()-1))-60;
+            if(age<0||age>120)throw new IOException("即時取樣過期 "+age+" 秒，未保存為新事件");
+            try{m=fetch(sym.endsWith(".TWO")?"^TWOII":"^TWII","5m");}catch(Exception ex){error=ex.getMessage();}
+            JSONArray market=m==null?new JSONArray():slice(m.bars,d,Math.min(m.received,cut),300);
+            // If the independently requested market feed arrived later, do not call it original evidence.
+            if(m!=null&&m.received>cut){market=new JSONArray();error="大盤收到時間晚於個股凍結";m=null;}
+            Result a=new Result();a.kind="MANUAL";a.symbol=sym;a.cut=cut;a.original=payload(stock,market,s,m,d,"PChome K / "+source+"成交量").put("market_error",error).put("baseline",s.evidence.getDouble("quote_ref"));a.message="即時人工取樣已凍結｜非警報"+(market.length()==0?"｜大盤待補":"")+"｜量 "+s.evidence.optInt("volume_ready_bars")+"/"+stock.length()+"根已核";return a;});
     }
     private void replay(){
         String sym=input();if(sym==null)return;
@@ -234,7 +241,10 @@ public final class HistoryActivity extends Activity {
         private void rect(Canvas c,float l,float t,float r,float b,int color){p.setColor(color);c.drawRect(l,t,r,b,p);}
         @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(0xff101012);if(event==null){text(c,"尚無資料",dp(12),dp(30),GRAY,14);return;}
             long op=open(day(event.cut)),close=op+270*60;start=whole?op:Math.max(op,Math.min(close-1800,(event.cut/60)*60-1200));end=whole?close:start+1800;left=dp(8);right=getWidth()-dp(53);if(right<=left)return;
-            JSONArray orig=arr(event.original,"stock"),ext=arr(event.external,"stock");double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
+            JSONArray orig=arr(event.original,"stock"),ext=arr(event.external,"stock");
+            boolean inView=false;for(JSONArray series:new JSONArray[]{orig,ext})for(JSONObject b:rows(series))if(time(b)>=start&&time(b)<=end)inView=true;
+            if(!inView&&!whole&&orig.length()>0){long last=time(orig.optJSONObject(orig.length()-1));start=Math.max(op,Math.min(close-1800,last-1500));end=start+1800;}
+            double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
             for(JSONArray a:new JSONArray[]{orig,ext})for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
             if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"無可繪製行情",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
             for(int j=0;j<2;j++){

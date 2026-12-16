@@ -15,7 +15,8 @@ public class ScoutService extends Service {
     }
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
-        if(i==null || STOP.equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(i==null){stopSelf();return START_NOT_STICKY;}
+        if(STOP.equals(i.getAction())){if(overlay!=null)overlay.requestStop();else stopSelf();return START_NOT_STICKY;}
         try {
             final String channel="scout_overlay";
             if(Build.VERSION.SDK_INT>=26){
@@ -25,7 +26,7 @@ public class ScoutService extends Service {
             PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ScoutService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             PendingIntent open=PendingIntent.getActivity(this,2,new Intent(this,ScoutActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder nb=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
-            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"關閉",stop);
+            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"結束確認",stop);
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
             if(overlay==null){overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
