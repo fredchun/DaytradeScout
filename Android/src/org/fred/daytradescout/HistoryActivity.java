@@ -201,18 +201,35 @@ public final class HistoryActivity extends Activity {
     // Price evidence uses completed frozen candles, not a simulated fill or a later quote.
     private String turnPriceEvidence(Event e){
         JSONObject base=null;
-        for(JSONObject b:rows(arr(e.original,"stock")))if(time(b)+60<=e.cut&&Double.isFinite(num(b,"c"))&&(base==null||time(b)>time(base)))base=b;
+        for(JSONObject b:rows(arr(e.original,"stock")))if(time(b)+60<=e.cut&&Double.isFinite(num(b,"c"))&&num(b,"c")>0&&(base==null||time(b)>time(base)))base=b;
         if(base==null)return "\n預估基準價待核";
         double p=num(base,"c");
         String out="\n"+dt(e.cut).format(HMS)+" 基準 "+price(p)+"｜2張價金 "+String.format(Locale.TAIWAN,"%,.0f",p*2000);
         JSONArray verify=lowerEventId==e.id?lowerBars:arr(e.external,"stock");
-        JSONObject last=null;
-        for(JSONObject b:rows(verify))if(time(b)>=e.cut&&time(b)+60<=now()&&day(time(b)).equals(day(e.cut))&&Double.isFinite(num(b,"c"))&&(last==null||time(b)>time(last)))last=b;
-        if(last==null)return out+"\n後續價格待核";
-        double q=num(last,"c"),delta=q-p;
         JSONObject m=e.original.optJSONObject("metrics");int dir=m==null?0:m.optInt("direction",0);if(dir==0)dir=e.original.optInt("direction",0);
-        out+="\n"+dt(time(last)+60).format(HMS)+" 驗 "+price(q)+"｜"+String.format(Locale.TAIWAN,"%+.2f (%+.2f%%)",delta,100*delta/p);
-        if(dir==1||dir==-1)out+="\n2張方向毛差 "+String.format(Locale.TAIWAN,"%+,.0f",dir*delta*2000)+"元（未扣費）";
+        // Exclude the candle containing the alert: its intraminute extremes may predate detection.
+        long first=((e.cut+59)/60)*60,cutoff=now();
+        TreeMap<Long,JSONObject> observed=new TreeMap<>();
+        for(JSONObject b:rows(verify)){
+            long t=time(b);double c=num(b,"c");
+            if(t>=first&&t%60==0&&t+60<=cutoff&&day(t).equals(day(e.cut))&&Double.isFinite(c)&&c>0)observed.put(t,b);
+        }
+        if(observed.isEmpty())return out+"\n後續價格待核";
+        JSONObject last=observed.lastEntry().getValue();long asOf=time(last)+60,elapsed=asOf-e.cut;
+        double q=num(last,"c"),delta=q-p;
+        out+="\n"+dt(asOf).format(HMS)+" 驗 "+price(q)+"｜"+String.format(Locale.TAIWAN,"%+.2f (%+.2f%%)",delta,100*delta/p)+"｜"+elapsed/60+"分"+elapsed%60+"秒";
+        if(dir!=1&&dir!=-1)return out;
+        out+="\n2張方向毛差 "+String.format(Locale.TAIWAN,"%+,.0f",dir*delta*2000)+"元（未扣費）";
+        double mfe=0,mae=0;int extremes=0;
+        for(JSONObject b:observed.values()){
+            double h=num(b,"h"),l=num(b,"l"),c=num(b,"c");
+            if(!Double.isFinite(h)||!Double.isFinite(l)||l<=0||l>c||c>h)continue;
+            double favorable=dir==1?h-p:p-l,adverse=dir==1?l-p:p-h;
+            mfe=Math.max(mfe,favorable);mae=Math.min(mae,adverse);extremes++;
+        }
+        if(extremes==0)return out+"\n有利／不利價差待核";
+        long expected=(asOf-first)/60;
+        out+="\n最大有利 "+String.format(Locale.TAIWAN,"%+.2f",mfe)+"｜不利 "+String.format(Locale.TAIWAN,"%+.2f",mae)+"元"+(extremes<expected?"（缺K）":"");
         return out;
     }
     private void updateInfo(){
