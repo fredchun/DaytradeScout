@@ -6,6 +6,13 @@ public class ScoutRulesTest {
   c(ScoutRules.angleLevel(-.2,.15)==3);c(ScoutRules.angleLevel(.01,.02)==0);c(ScoutRules.angleLevel(.3,.02)==0);
   c(ScoutRules.level(3,2.5,4,2.5,.5,3,true)==3);c(ScoutRules.level(3,2.5,4,2.5,.5,2.5,true)==2);c(ScoutRules.level(2,1.5,2.5,1.5,.2,3,true)==2);c(ScoutRules.level(3,4,5,3,1,1,true)==0);c(ScoutRules.level(3,4,5,3,1,5,false)==0);c(ScoutRules.level(3,4,5,Double.NaN,1,5,true)==0);
   c(ScoutRules.domLevel(400,100)==0);c(ScoutRules.domLevel(450,100)==2);c(ScoutRules.domLevel(1000,100)==3);
+  // 09:37:19, last market close at 09:35:00; usable background, not a fresh alert.
+  c(ScoutRules.contextFresh(139,1,300));c(ScoutRules.contextFresh(139,79,60));
+  c(!ScoutRules.newAlert(139,79,1,133));
+  c(ScoutRules.newAlert(240,239,180,150));
+  c(!ScoutRules.newAlert(301,299,180,150));
+  c(!ScoutRules.contextFresh(422,1,300));c(!ScoutRules.contextFresh(122,1,60));
+  c(!ScoutRules.contextFresh(100,101,300));
   System.out.println("Scout threshold and MSO-V tests passed");
  }
 }

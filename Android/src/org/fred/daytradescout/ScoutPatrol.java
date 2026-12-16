@@ -113,7 +113,9 @@ final class ScoutPatrol implements AutoCloseable {
         if(!time.find())throw new IOException("日期未確認");
         long observed=ZonedDateTime.of(Integer.parseInt(time.group(1)),Integer.parseInt(time.group(2)),Integer.parseInt(time.group(3)),Integer.parseInt(time.group(4)),Integer.parseInt(time.group(5)),time.group(6)==null?0:Integer.parseInt(time.group(6)),0,TZ).toEpochSecond();
         Double price=field(a,"成交",false),ref=field(a,"昨收",false);if(ref==null)ref=field(a,"昨日收盤",false);if(ref==null)ref=field(a,"昨收價",false);Long lots=qty(field(a,"總量",true));
-        if(price==null||ref==null||lots==null||!day(observed).equals(day(received))||observed>received||received-observed>120||minute(observed)<540)throw new IOException("價量／日期／時效待核");
+        if(price==null||ref==null||lots==null)throw new IOException("報價欄位待核");
+        if(!day(observed).equals(day(received))||minute(observed)<540)throw new IOException("行情日期／交易時段待核");
+        if(observed>received||received-observed>120)throw new IOException("報價時間差 "+(received-observed)+"秒");
         Quote q=new Quote();q.member=m;q.symbol=sym;q.url=url;q.price=price;q.ref=ref;q.lots=lots;q.observed=observed;q.received=received;q.exactSeconds=time.group(6)!=null;q.bid=side(a,true,ref);q.ask=side(a,false,ref);return q;
     }
     private static Quote quote(Member m)throws Exception{
@@ -203,15 +205,19 @@ final class ScoutPatrol implements AutoCloseable {
         TreeMap<Long,JSONObject> s=map(sb),m=map(mb);
         if(s.isEmpty()||m.isEmpty()){x.reason="BARS_MISSING";return x;}
         long last=s.lastKey(),mt=m.lastKey(),confirmed=mt+300;x.confirmed=confirmed;x.cut=cut;
-        if(cut-last-60>120||cut-confirmed>120||confirmed<=watermark||last+60<=watermark){x.reason="OLD_OR_NOT_NEW";return x;}
+        if(!ScoutRules.contextFresh(cut,last+60,60)){x.reason="1分K過期 "+(cut-last-60)+"秒";return x;}
+        if(!ScoutRules.contextFresh(cut,confirmed,300)){x.reason="5分K過期 "+(cut-confirmed)+"秒";return x;}
+        boolean newAlert=ScoutRules.newAlert(cut,last+60,confirmed,watermark);
+        String ageNote="｜1分 "+(cut-last-60)+"秒｜5分 "+(cut-confirmed)+"秒";
         JSONObject cur=m.get(mt),prev=m.get(mt-300),prev2=m.get(mt-600);
         double marketRef=HistoryActivity.previous(market.bars,d);
         if(!Double.isFinite(marketRef)||marketRef<=0||prev==null){x.reason="MARKET_BASELINE_OR_NODES_MISSING";return x;}
         double first=prev2==null&&minute(mt-300)==540?prev.optDouble("o",Double.NaN):prev2==null?Double.NaN:close(prev2);
         double a=(close(prev)-first)/marketRef*100,b=(close(cur)-close(prev))/marketRef*100;
         int ml=ScoutRules.angleLevel(a,b),dir=b>0?1:-1;
-        if(ml<2||Math.signum(ScoutRules.angle(a,b))!=dir){x.reason="NO_FRESH_MARKET_ATTACK";x.analysed=true;return x;}
-        double rr=room(q,dir);if(rr<2){x.reason="NO_DIRECTIONAL_ROOM";x.analysed=true;return x;}
+        if(!Double.isFinite(a)||!Double.isFinite(b)){x.reason="5分K缺相鄰節點";return x;}
+        boolean marketAttack=ml>=2&&Math.signum(ScoutRules.angle(a,b))==dir;
+        double rr=room(q,dir);
         JSONObject k=s.get(last),k1=s.get(last-60),k3=s.get(last-180),at=s.get(confirmed-60),at5=s.get(confirmed-360);
         double atr=atr(s,last-180),v1=sum(s,last,5),v0=sum(s,last-300,5);
         if(k1==null||k3==null||at==null||at5==null||!Double.isFinite(atr)||atr<=0||!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0||!Double.isFinite(k.optDouble("mid",Double.NaN))){x.reason="ATR_BB_RS_VOLUME_WARMUP";return x;}
@@ -220,9 +226,10 @@ final class ScoutPatrol implements AutoCloseable {
         for(JSONObject z:s.values()){if(time(z)!=expected)gap=true;expected=time(z)+60;double v=vol(z);if(pv>v)monotonic=false;pv=v;cv+=v;}
         if(gap||minute(s.firstKey())!=540||monotonic||cv<=0||cv/1000>q.lots*1.1||cv/1000<q.lots*.55){x.reason="CHART_VOLUME_UNIT_OR_COVERAGE_PENDING";return x;}
         double m1=dir*(close(k)-close(k1))/atr,m3=dir*(close(k)-close(k3))/atr,va=v1/v0,rs=dir*((close(at)-close(at5))/q.ref-(close(cur)-close(prev))/marketRef)*100;
-        boolean bb=bbCondition(s,last,dir);x.analysed=true;x.dir=dir;x.level=ScoutRules.level(ml,m1,m3,va,rs,rr,bb);
+        boolean bb=bbCondition(s,last,dir);x.analysed=true;x.dir=dir;int candidateLevel=marketAttack?ScoutRules.level(ml,m1,m3,va,rs,rr,bb):0;x.level=newAlert?candidateLevel:0;
         x.metrics=new JSONObject().put("market_angle",ScoutRules.angle(a,b)).put("previous_segment_pp",a).put("current_segment_pp",b).put("confirmed_ts",confirmed).put("stock_last_closed_ts",last+60).put("move1_atr",m1).put("move3_atr",m3).put("atr",atr).put("va5",va).put("delta_rs5_pp",rs).put("room_pp",rr).put("bb",bb).put("direction",dir).put("threshold_lots",threshold).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
-        x.reason=x.level>0?"NORMAL_L"+x.level:"NO_FULL_MSO_V_MATCH";
+        x.metrics.put("stock_age_sec",cut-last-60).put("market_age_sec",cut-confirmed).put("startup_watermark",watermark).put("new_alert_allowed",newAlert).put("market_attack",marketAttack).put("candidate_level",candidateLevel);
+        x.reason=x.level>0?"NORMAL_L"+x.level:!marketAttack?"已精查｜大盤無新攻擊拐角"+ageNote:rr<2?"已精查｜方向空間不足":candidateLevel==0?"已精查｜MSO-V未全符":!newAlert?"已精查｜符合但非新訊號，不追"+ageNote:"已精查｜不警報";
         if(x.level>0)x.original=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE Yahoo").put("baseline",q.ref).put("market_baseline",marketRef).put("metrics",x.metrics).put("rule_version","MSOV-R1").put("direction",dir);
         return x;
     }

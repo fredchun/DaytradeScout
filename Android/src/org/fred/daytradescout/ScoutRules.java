@@ -1,6 +1,14 @@
 package org.fred.daytradescout;
 final class ScoutRules {
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
+    // Analysis context and alert freshness are deliberately separate.
+    // A completed 5m bar is normal for the next five minutes; allow 120s delivery grace.
+    static boolean contextFresh(long cut,long closed,int period){
+        return closed>0&&cut>=closed&&(period==60||period==300)&&cut-closed<=(period==60?120:420);
+    }
+    static boolean newAlert(long cut,long stockClosed,long marketClosed,long watermark){
+        return stockClosed>watermark&&marketClosed>watermark&&cut>=stockClosed&&cut>=marketClosed&&cut-stockClosed<=120&&cut-marketClosed<=120;
+    }
     static double angle(double previous,double current){return Math.toDegrees(Math.atan(current/.1)-Math.atan(previous/.1));}
     static int angleLevel(double previous,double current){
         if(!Double.isFinite(previous)||!Double.isFinite(current)||Math.abs(current)<.10-1e-9||Math.abs(current-previous)<.15-1e-9)return 0;
