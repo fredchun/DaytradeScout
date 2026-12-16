@@ -146,7 +146,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(headers.size()!=1)throw new IOException("成交彙整欄位未唯一核對");String keys=headers.iterator().next();
             TreeMap<Long,Trade> trades=new TreeMap<>();
             for(int i=0;i+3<a.size();i++){String tm=a.get(i+keys.indexOf("t"));if(!tm.matches("(?:0[89]|1[0-4]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?"))continue;
-                Double price=number(a.get(i+keys.indexOf("p"))),delta=number(a.get(i+keys.indexOf("d")));Long qty=qty(number(a.get(i+keys.indexOf("q")));if(price==null||price<=0||delta==null||qty==null||qty<=0||Math.abs(Math.abs(price-q.ref)-Math.abs(delta))>1e-5)continue;
+                Double price=number(a.get(i+keys.indexOf("p"))),delta=number(a.get(i+keys.indexOf("d")));Long qty=qty(number(a.get(i+keys.indexOf("q"))));if(price==null||price<=0||delta==null||qty==null||qty<=0||Math.abs(Math.abs(price-q.ref)-Math.abs(delta))>1e-5)continue;
                 long ts=date.atTime(LocalTime.parse(tm)).atZone(TZ).toEpochSecond();if(ts>received||received-ts>30||minute(ts)<540)continue;
                 Trade old=trades.get(ts);if(old!=null&&(old.price!=price||old.lots!=qty))throw new IOException("成交彙整同秒衝突");
                 Trade v=new Trade();v.ts=ts;v.price=price;v.lots=qty;trades.put(ts,v);
