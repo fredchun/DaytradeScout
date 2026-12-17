@@ -73,7 +73,7 @@ final class ScoutPatrol implements AutoCloseable {
     private final Runnable attackTick=new Runnable(){public void run(){
         if(closed)return;handler.postDelayed(this,5000);
         if(!session(now())){synchronized(layerLock){attacks.clear();broad.clear();sharedMarkets.clear();memberCount=0;}publishLayers();return;}
-        scheduleAttacks();
+        scheduleAttacks();publishLayers();
     }};
     private void publishLayers(){
         ArrayList<AttackView> rows=new ArrayList<>();int n;
@@ -184,8 +184,9 @@ final class ScoutPatrol implements AutoCloseable {
         synchronized(layerLock){
             if(closed||attacks.get(a.member.code)!=a||!session(now()))return;
             a.structure=dir;a.contextDir=p!=0&&mid!=-p?p:0;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=why;
-            AttackRules.Result preliminaryResult=AttackRules.evaluate(a.samples,a.baseline,a.contextDir,tick(q.price));
-            a.preliminary=preliminaryResult.preliminary;a.confidence=preliminaryResult.confidence;a.preliminaryTs=now();
+            ArrayDeque<AttackRules.Sample> recent=new ArrayDeque<>();for(AttackRules.Sample v:a.samples)if(now()-v.time<=AttackRules.STALE)recent.add(v);
+            AttackRules.Result preliminaryResult=AttackRules.evaluate(recent,a.baseline,a.contextDir,tick(q.price));
+            a.preliminary=preliminaryResult.preliminary;a.confidence=preliminaryResult.confidence;a.preliminaryTs=z+60;
             a.marketReason=marketKnown?"大盤環境已核":"大盤待核（個股獨立）";
             if(a.alertDir!=0&&a.alertDir!=dir){
                 journal(a,"REVOKE_STRUCTURE",new JSONObject().put("reason",why).put("structure_ts",a.structureTs));
