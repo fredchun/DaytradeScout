@@ -48,8 +48,9 @@ final class ScoutPatrol implements AutoCloseable {
     private final HashMap<String,TreeMap<Integer,PchomeMinute.Sample>> yahooCache=new HashMap<>();
     private String cacheDay="",roundSource="PChome";
     static final String SOURCE_PREF="scout_feed",SOURCE_KEY="trade_volume_source";
-    static String selectedSource(Context c){return "Yahoo".equals(c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(SOURCE_KEY,"PChome"))?"Yahoo":"PChome";}
-    static void setSelectedSource(Context c,String source){c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(SOURCE_KEY,"Yahoo".equals(source)?"Yahoo":"PChome").apply();}
+    // USER REQUIREMENT: PChome is the only individual-stock 1m OHLCV source; no Yahoo fallback.
+    static String selectedSource(Context c){return "PChome";}
+    static void setSelectedSource(Context c,String source){c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(SOURCE_KEY,"PChome").apply();}
     private synchronized TreeMap<Integer,PchomeMinute.Sample> cacheSamples(String sym,String d,List<PchomeMinute.Sample> samples){
         if(!d.equals(cacheDay)){yahooCache.clear();cacheDay=d;}
         TreeMap<Integer,PchomeMinute.Sample> cache=yahooCache.computeIfAbsent(sym,k->new TreeMap<>());
@@ -394,6 +395,8 @@ final class ScoutPatrol implements AutoCloseable {
         }
     }
     private HistoryActivity.Feed minuteFeed(Quote q,String source,long deadline)throws Exception{
+        // Yahoo trades are independent date/unit corroboration only, never candle input.
+        source="PChome";
         PchomeMinute.Snapshot pc=PchomeMinute.fetch(q.member.code,deadline*1000);
         TreeMap<Long,Trade> trades=tradeRows(q);
         long received=now();String d=day(received);
@@ -417,8 +420,6 @@ final class ScoutPatrol implements AutoCloseable {
             if("PChome".equals(source)&&match.scale>0){
                 // Canonical storage unit = shares; normalize the actual summed raw quantity only after unit corroboration.
                 shares=match.scale==1000?b.raw:Math.multiplyExact(b.raw,1000L);
-            }else if("Yahoo".equals(source)){
-                Long lots=PchomeMinute.yahooMinute(cached,b.minute,match.mode);if(lots!=null)shares=Math.multiplyExact(lots,1000L);
             }
             if(shares!=null)known++;
             bars.put(new JSONObject().put("t",open+b.minute*60L).put("o",b.o/100.0).put("h",b.h/100.0).put("l",b.l/100.0).put("c",b.c/100.0)
