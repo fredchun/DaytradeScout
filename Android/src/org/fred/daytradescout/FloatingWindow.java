@@ -4,7 +4,6 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
-import android.net.Uri;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
@@ -19,7 +18,7 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,listTitle,emptyView,yahooButton,chartButton,mtkButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
+    private TextView clock,mini,badgeView,listTitle,emptyView,chartButton,mtkButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
     private static final class Turn {
         final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
         Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction,int researchDirection){
@@ -97,9 +96,7 @@ final class FloatingWindow {
         emptyView=text("尚無拐點",15,pale);emptyView.setGravity(Gravity.CENTER);body.addView(emptyView,new LinearLayout.LayoutParams(-1,dp(52)));
         LinearLayout footer=new LinearLayout(context);
         chartButton=control("看圖驗證",this::launchHistory);chartButton.setTextSize(17);
-        yahooButton=control("Yahoo",this::launchYahoo);yahooButton.setTextSize(17);
         footer.addView(chartButton,new LinearLayout.LayoutParams(0,dp(44),1));
-        footer.addView(yahooButton,new LinearLayout.LayoutParams(0,dp(44),1));
         // Historical review is independent of live patrol and confirmed turn selection.
         TextView reviewButton=control("盤後複盤",this::launchAllHistory);reviewButton.setTextSize(17);
         footer.addView(reviewButton,new LinearLayout.LayoutParams(0,dp(44),1));
@@ -255,7 +252,7 @@ final class FloatingWindow {
         int height=Math.min(dp(56)*Math.max(1,recentTurns.size()),Math.min(dp(336),Math.max(dp(112),screenH-dp(205))));
         turnList.getLayoutParams().height=height;turnList.requestLayout();
         boolean allowed=selectedTurn!=null&&confirmedId==selectedTurn.id;
-        chartButton.setEnabled(allowed);yahooButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);yahooButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
+        chartButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
         if(anchor>=0&&explicitSelection){for(int k=0;k<recentTurns.size();k++)if(recentTurns.get(k).id==anchor){turnList.setSelectionFromTop(k,offset);break;}}
         else if(!explicitSelection)turnList.setSelection(0);
     }
@@ -318,10 +315,6 @@ final class FloatingWindow {
         if(selectedTurn==null||confirmedId!=selectedTurn.id)return;
         try{Intent i=new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);i.putExtra("event_id",selectedTurn.id);context.startActivity(i);setCollapsed(true);}
         catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
-    }
-    private void launchYahoo(){
-        try{if(selectedTurn==null||confirmedId!=selectedTurn.id)return;String sym=selectedTurn.code;if(!sym.matches("[0-9]{4,6}\\.(TW|TWO)")){Toast.makeText(context,"股票代號無效",Toast.LENGTH_SHORT).show();return;}context.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://tw.stock.yahoo.com/quote/"+sym)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));setCollapsed(true);}
-        catch(Exception e){Toast.makeText(context,"無法開啟 Yahoo",Toast.LENGTH_SHORT).show();}
     }
     void close(){handler.removeCallbacksAndMessages(null);if(attached){attached=false;try{wm.removeView(root);}catch(RuntimeException ignored){}}}
 }
