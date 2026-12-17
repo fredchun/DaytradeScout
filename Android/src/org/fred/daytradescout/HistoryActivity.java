@@ -171,7 +171,7 @@ public final class HistoryActivity extends Activity {
         return p;
     }
     private String inspectDetail="",inspectSymbol="",inspectSector="";
-    private static class Event{long id,cut;String kind,symbol,source="";JSONObject original,external;}
+    private static class Event{long id,cut;String kind,symbol,source="";JSONObject original,external,turnEval;}
     private static class Result{String kind,symbol,source,message;long cut,id;JSONObject original,external;}
     private interface Work{Result run()throws Exception;}
     private int dp(float n){return Math.round(getResources().getDisplayMetrics().density*n);}
@@ -222,24 +222,74 @@ public final class HistoryActivity extends Activity {
         final String[] dates=days.toArray(new String[0]);
         new android.app.AlertDialog.Builder(this).setTitle("拐點回溯｜選擇交易日").setItems(dates,(d,p)->turnHistoryDate(dates[p])).setNegativeButton("返回",null).show();
     }
+    private static long barEnd(Event e){
+        JSONObject m=e.original.optJSONObject("metrics");
+        long t=m==null?0:m.optLong("bar_time",m.optLong("confirmed_ts",0));
+        return t>0&&t%60==0&&t<=e.cut?t:0;
+    }
+    private static double barPrice(Event e){
+        long end=barEnd(e);if(end==0)return Double.NaN;
+        for(JSONObject bar:rows(arr(e.original,"stock")))if(time(bar)+60==end)return num(bar,"c");
+        return Double.NaN;
+    }
+    private static String legacyState(Event e){
+        JSONObject m=e.original.optJSONObject("metrics");
+        if(m!=null&&"TURN-R4".equals(m.optString("event_schema")))return TurnIntegrity.PENDING;
+        return TurnIntegrity.legacy(m==null?0:m.optInt("direction",e.original.optInt("direction",0)));
+    }
+    private void loadTurnEval(Event e)throws Exception{
+        e.turnEval=null;if(!"TURN".equals(e.kind))return;
+        try(Cursor c=db.rawQuery("SELECT payload FROM direction_eval WHERE event_id=?",new String[]{Long.toString(e.id)})){
+            if(c.moveToFirst())e.turnEval=new JSONObject(c.getString(0));
+        }
+    }
     private void turnHistoryDate(String date){
-        final SectorIndex sectors=SectorIndex.load();ArrayList<Event> list=new ArrayList<>();
+        final SectorIndex sectors=SectorIndex.load();ArrayList<Event> raw=new ArrayList<>();
         try{
-            long start=java.time.LocalDate.parse(date).atStartOfDay(java.time.ZoneId.of("Asia/Taipei")).toEpochSecond();
-            try(Cursor c=db.rawQuery("SELECT id,kind,symbol,event_ts,payload FROM events WHERE kind='TURN' AND event_ts>=? AND event_ts<?",new String[]{Long.toString(start),Long.toString(start+86400)})){
-                while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));list.add(e);}
+            long start=java.time.LocalDate.parse(date).atStartOfDay(TW).toEpochSecond();
+            try(Cursor c=db.rawQuery("SELECT e.id,e.kind,e.symbol,e.event_ts,e.payload,d.payload FROM events e LEFT JOIN direction_eval d ON d.event_id=e.id WHERE e.kind='TURN' AND e.event_ts>=? AND e.event_ts<? ORDER BY e.id",new String[]{Long.toString(start),Long.toString(start+86400)})){
+                while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));if(!c.isNull(5))e.turnEval=new JSONObject(c.getString(5));raw.add(e);}
             }
-            list.sort((a,b)->{int cmp=sectors.compare(sectors.frozen(a.original,a.symbol),sectors.frozen(b.original,b.symbol));if(cmp==0)cmp=a.symbol.compareTo(b.symbol);return cmp!=0?cmp:Long.compare(b.cut,a.cut);});
+            if(raw.isEmpty()){message("指定日無拐點");return;}
+            Map<String,ArrayList<Event>> groups=new LinkedHashMap<>();Map<String,String> scanStates=new HashMap<>();
+            int unknownTime=0;
+            for(Event e:raw){
+                long end=barEnd(e);
+                String key=end==0?"UNKNOWN:"+e.id:e.symbol+":"+end;if(end==0)unknownTime++;
+                groups.computeIfAbsent(key,k->new ArrayList<>()).add(e);
+                String scan=e.symbol+":"+e.cut;scanStates.merge(scan,legacyState(e),TurnIntegrity::merge);
+            }
+            ArrayList<Event> list=new ArrayList<>();Map<Long,String> states=new HashMap<>(),ids=new HashMap<>();
+            int sameMerged=0,conflict=0,eligible=0,pending=0,scanConflict=0;
+            for(String s:scanStates.values())if(TurnIntegrity.CONFLICT.equals(s))scanConflict++;
+            for(ArrayList<Event> g:groups.values()){
+                Event first=g.get(0);String old=TurnIntegrity.PENDING,eval=TurnIntegrity.PENDING;StringBuilder evidence=new StringBuilder();int sameDirectionRows=0;
+                for(Event e:g){
+                    String l=legacyState(e);old=TurnIntegrity.merge(old,l);
+                    if(TurnIntegrity.direction(l)!=0)sameDirectionRows++;
+                    if(e.turnEval!=null){eval=TurnIntegrity.merge(eval,e.turnEval.optString("state",TurnIntegrity.PENDING));first=e;}
+                    if(evidence.length()>0)evidence.append(",");evidence.append("#").append(e.id);
+                }
+                String state=TurnIntegrity.CONFLICT.equals(old)||TurnIntegrity.CONFLICT.equals(eval)?TurnIntegrity.CONFLICT:barEnd(first)==0?TurnIntegrity.PENDING:eval;
+                if(TurnIntegrity.CONFLICT.equals(state))conflict++;
+                else if(TurnIntegrity.direction(state)!=0)eligible++;
+                else pending++;
+                if(g.size()>1&&!TurnIntegrity.CONFLICT.equals(old)&&sameDirectionRows>1)sameMerged+=sameDirectionRows-1;
+                list.add(first);states.put(first.id,state);ids.put(first.id,evidence.toString());
+            }
+            list.sort((a,b)->{int cmp=sectors.compare(sectors.frozen(a.original,a.symbol),sectors.frozen(b.original,b.symbol));if(cmp==0)cmp=a.symbol.compareTo(b.symbol);return cmp!=0?cmp:Long.compare(barEnd(b),barEnd(a));});
             Map<String,Integer> count=new HashMap<>();for(Event e:list)count.put(e.symbol,count.getOrDefault(e.symbol,0)+1);
             ArrayList<String> labels=new ArrayList<>();
-            for(Event e:list){JSONObject m=e.original.optJSONObject("metrics");String name=m==null?"":m.optString("stock_name");double angle=m==null?Double.NaN:m.optDouble("stock_angle");double price=Double.NaN;
-                for(JSONObject bar:rows(arr(e.original,"stock")))if(time(bar)+60<=e.cut)price=num(bar,"c");
+            for(Event e:list){
+                JSONObject m=e.original.optJSONObject("metrics");String name=m==null?"":m.optString("stock_name");double angle=m==null?Double.NaN:m.optDouble("stock_angle");
+                double price=barPrice(e);long end=barEnd(e),src=m==null?0:m.optLong("source_time",m.optLong("quote_ts",0));
+                String shape=m==null?"待核":m.optString("turn_shape",ScoutRules.turnShape(m.optDouble("previous_move",Double.NaN),m.optDouble("current_move",Double.NaN)));
                 String sector=sectors.frozen(e.original,e.symbol);boolean frozen=m!=null&&m.has("sector");
-                labels.add(sector+(frozen?"":"（現行分類）")+"｜"+e.symbol+" "+name+"｜"+count.get(e.symbol)+"次\n"+dt(e.cut).format(HMS)+" "+frozenTurnForecast(e)+" "+(Double.isFinite(angle)?String.format(Locale.TAIWAN,"%+.1f°",angle):"角度待核")+"｜"+(Double.isFinite(price)?String.format(Locale.TAIWAN,"%.2f",price):"價待核"));
+                labels.add(sector+(frozen?"":"（現行分類）")+"｜"+e.symbol+" "+name+"｜"+count.get(e.symbol)+"事件\nK完成 "+(end>0?dt(end).format(HMS):"待核")+"｜偵察 "+dt(e.cut).format(HMS)+"｜源 "+(src>0?dt(src).format(HMS):"待核")+"\n"+shape+" "+(Double.isFinite(angle)?String.format(Locale.TAIWAN,"%+.1f°",angle):"角度待核")+"｜K收 "+(Double.isFinite(price)?String.format(Locale.TAIWAN,"%.2f",price):"待核")+"｜"+states.get(e.id)+"｜"+ids.get(e.id));
             }
-            if(list.isEmpty()){message("指定日無拐點");return;}
-            final String report=date+" 拐點回溯｜"+list.size()+"筆\n"+String.join("\n\n",labels);
-            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(date+"｜依板塊｜"+list.size()+"筆").setItems(labels.toArray(new String[0]),(d,p)->{try{inspectSymbol=inspectDetail=inspectSector="";refresh(list.get(p).id);}catch(Exception ex){message("讀取失敗："+ex.getMessage());}}).setNeutralButton("Copy",(d,w)->copyText("拐點回溯",report,"已複製板塊拐點紀錄")).setNegativeButton("返回",null).create();dialog.show();
+            String summary="原始 "+raw.size()+"｜K事件 "+(groups.size()-unknownTime)+"｜時間待核 "+unknownTime+"｜同向合併 "+sameMerged+"\n同K衝突 "+conflict+"｜有效研究方向 "+eligible+"｜待核 "+pending+"\n舊偵察分組 "+scanStates.size()+"｜原角度多空並列 "+scanConflict+"（非同K衝突）";
+            final String report=date+" 拐點回溯｜R4唯讀重整\n"+summary+"\n舊版角度方向不納入方向驗證；原始紀錄未刪。\n\n"+String.join("\n\n",labels);
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle(date+"｜拐點回溯").setItems(labels.toArray(new String[0]),(d,p)->{try{inspectSymbol=inspectDetail=inspectSector="";refresh(list.get(p).id);}catch(Exception ex){message("讀取失敗："+ex.getMessage());}}).setNeutralButton("Copy",(d,w)->copyText("拐點回溯",report,"已複製原始與重整統計")).setNegativeButton("返回",null).setPositiveButton("統計",(d,w)->new android.app.AlertDialog.Builder(this).setTitle("資料完整性").setMessage(summary+"\n舊版原始角度不計方向驗證。").setPositiveButton("返回",(a,b)->turnHistoryDate(date)).show()).create();dialog.show();
         }catch(Exception ex){message("拐點回溯待核："+ex.getMessage());}
     }
     private void refresh(long selected)throws Exception{
@@ -258,7 +308,7 @@ public final class HistoryActivity extends Activity {
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
-            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
+            loadTurnEval(e);event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
     }
     private void loadLower(Event e,boolean force){
@@ -307,6 +357,11 @@ public final class HistoryActivity extends Activity {
     }
     // Direction is a hypothesis frozen at detection, never inferred from later comparison bars.
     private static String frozenTurnForecast(Event e){
+        if("TURN".equals(e.kind)){
+            if(e.turnEval==null)return "拐點證據｜方向待核（舊角度不驗證）";
+            String state=e.turnEval.optString("state",TurnIntegrity.PENDING);
+            return TurnIntegrity.LONG.equals(state)?"研究偏多（待驗）":TurnIntegrity.SHORT.equals(state)?"研究偏空（待驗）":TurnIntegrity.CONFLICT.equals(state)?"證據衝突｜不驗證":"方向待核";
+        }
         JSONObject m=e.original.optJSONObject("metrics");
         int direction=m==null?0:m.optInt("direction",0);
         if(direction==0)direction=e.original.optInt("direction",0);
@@ -323,6 +378,7 @@ public final class HistoryActivity extends Activity {
     }
     private static String researchNumber(JSONObject r,String key){double v=r.optDouble(key,Double.NaN);return Double.isFinite(v)?String.format(Locale.TAIWAN,"%+.3f",v):"待核";}
     private void showDirectionResearch(){
+        if(event!=null&&"TURN".equals(event.kind)){JSONObject m=event.original.optJSONObject("metrics");String detail="原始事件 #"+event.id+"｜不可改寫\n"+(m==null?"無原始細項":m.toString())+"\n\n獨立方向評估\n"+(event.turnEval==null?"無R4有效評估；舊角度不作多空驗證":event.turnEval.toString());final String report=detail;new android.app.AlertDialog.Builder(this).setTitle("拐點與方向證據分離").setMessage(detail).setNeutralButton("Copy",(d,w)->copyText("拐點證據",report,"已複製原始及方向證據")).setPositiveButton("返回",null).show();return;}
         if(!inspectDetail.isEmpty()&&(event==null||inspectSymbol.equals(event.symbol))){final String detail=inspectSymbol+"｜"+inspectSector+"\n"+inspectDetail;new android.app.AlertDialog.Builder(this).setTitle("攻擊層判斷細項（非核定）").setMessage(detail).setNeutralButton("Copy",(d,w)->copyText("攻擊細項",detail,"已複製判斷證據")).setPositiveButton("返回",null).show();return;}
         if(event!=null&&event.kind.equals("ATTACK")){JSONObject m=event.original.optJSONObject("metrics");if(m!=null)new android.app.AlertDialog.Builder(this).setTitle("原始攻擊證據｜未改寫").setMessage(m.toString()).setPositiveButton("返回",null).show();return;}
         JSONObject r=research(event);if(r==null){message("此事件尚無新版平行研究資料；原始歷史保持不變");return;}
@@ -344,7 +400,30 @@ public final class HistoryActivity extends Activity {
         t.append("\n研究方向與原警報並行保存，不覆寫歷史，不自動下單。");
         TextView body=label(t.toString(),14);body.setPadding(dp(12),dp(8),dp(12),dp(8));body.setBackgroundColor(0xff171717);ScrollView scroll=new ScrollView(this);scroll.addView(body);new android.app.AlertDialog.Builder(this).setTitle("MSO-V 方向研究").setView(scroll).setPositiveButton("關閉",null).show();
     }
+    private String turnR4Evidence(Event e){
+        long end=barEnd(e);double close=barPrice(e);JSONObject m=e.original.optJSONObject("metrics");
+        long source=m==null?0:m.optLong("source_time",m.optLong("quote_ts",0));
+        String out="K完成 "+(end>0?dt(end).format(HMS):"待核")+"｜K收 "+(Double.isFinite(close)?price(close):"待核")+"\n偵察 "+dt(e.cut).format(HMS)+"｜報價源 "+(source>0?dt(source).format(HMS):"待核");
+        if(e.turnEval==null)return out+"\n無獨立R4評估；舊角度不計方向正確率";
+        JSONObject v=e.turnEval;int dir=TurnIntegrity.direction(v.optString("state",TurnIntegrity.PENDING));
+        if(dir==0)return out+"\n"+v.optString("state")+"｜"+v.optString("reason")+"｜排除方向驗證";
+        long evaluated=v.optLong("evaluated_at");double p=v.optDouble("reference_price",Double.NaN);
+        if(evaluated<e.cut||!Double.isFinite(p)||p<=0||end==0)return out+"\n基準待核｜排除方向驗證";
+        out+="\n評估 "+dt(evaluated).format(HMS)+"｜報價基準 "+price(p)+"（非成交）";
+        JSONArray verify=lowerEventId==e.id?lowerBars:arr(e.external,"stock");
+        TreeMap<Long,JSONObject> matched=new TreeMap<>();
+        for(JSONObject b:rows(verify)){long t=time(b);if(t%60==0&&t+60<=now()&&day(t).equals(day(evaluated)))matched.put(t+60,b);}
+        StringBuilder horizons=new StringBuilder();
+        for(int n:new int[]{3,5,10,15,30}){
+            long target=((evaluated+n*60+59)/60)*60;JSONObject hit=matched.get(target);
+            double q=hit==null?Double.NaN:num(hit,"c");
+            if(horizons.length()>0)horizons.append("｜");
+            horizons.append(n).append("分 ").append(Double.isFinite(q)&&q>0?String.format(Locale.TAIWAN,"%+.2f%%",dir*(q/p-1)*100):"待核");
+        }
+        return out+"\n"+horizons+"\n首個達標整分收盤；方向價差未扣成本";
+    }
     private String turnPriceEvidence(Event e){
+        if("TURN".equals(e.kind))return turnR4Evidence(e);
         JSONObject base=null;
         for(JSONObject b:rows(arr(e.original,"stock")))if(time(b)+60<=e.cut&&Double.isFinite(num(b,"c"))&&num(b,"c")>0&&(base==null||time(b)>time(base)))base=b;
         JSONObject frozenMetrics=e.original.optJSONObject("metrics");
@@ -380,6 +459,7 @@ public final class HistoryActivity extends Activity {
     }
     private void updateInfo(){
         if(event==null)return;
+        if("TURN".equals(event.kind)){JSONObject m=event.original.optJSONObject("metrics");String shape=m==null?"待核":m.optString("turn_shape",ScoutRules.turnShape(m.optDouble("previous_move",Double.NaN),m.optDouble("current_move",Double.NaN)));info.setText(frozenTurnForecast(event)+"｜"+shape+"\n"+turnR4Evidence(event)+"\n長按原始證據及方向評估");return;}
         if(event.kind.equals("MANUAL")&&inspectSymbol.equals(event.symbol)){JSONObject e=event.original.optJSONObject("trade_evidence");info.setText(event.symbol+"｜"+inspectSector+"｜人工研判，非警報\n"+(e==null?"五檔待核":"五檔買 "+e.optString("bid5","待核")+"／賣 "+e.optString("ask5","待核")+"｜報價 "+e.optString("quote_price","待核"))+"\n長按查攻擊密度及待核原因");return;}
         JSONArray original=arr(event.original,"stock");String title=event.kind.equals("DEMO")?"純模擬":event.kind.equals("REPLAY")?"事後回放｜非當時警報":event.kind.startsWith("L")?"Scout "+event.kind+"｜原始警報":event.kind.equals("TURN")?frozenTurnForecast(event):event.kind.equals("ATTACK")?"攻擊方向已核｜"+frozenTurnForecast(event):"人工取樣｜非警報";
         if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(event.kind.equals("ATTACK")&&metrics!=null){info.setText(title+"\n連續五檔與成交價格核驗"+turnPriceEvidence(event)+"\n原始攻擊證據｜長按詳情");return;}if(event.kind.equals("TURN")&&metrics!=null){info.setText(title+"｜"+String.format(Locale.TAIWAN,"%+.1f°",metrics.optDouble("stock_angle"))+"\n拐點 "+dt(metrics.optLong("pivot_ts")).format(HMS)+"｜確認 "+dt(metrics.optLong("confirmed_ts")).format(HMS)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
