@@ -20,7 +20,7 @@ final class FloatingWindow {
     private LinearLayout root,body,header;
     private TextView clock,mini,badgeView,listTitle,emptyView,chartButton,mtkButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
     private static final class Turn {
-        final long id,confirmed,lots,observed;long eventId;String sector=SectorIndex.UNKNOWN,reason="",detail="";final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
+        final long id,confirmed,lots,observed;long eventId;String sector=SectorIndex.UNKNOWN,reason="",detail="";int evidence;double heat=Double.NaN;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
         Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction,int researchDirection){
             this.id=id;this.eventId=id;this.code=code;this.name=name;this.angle=angle;this.confirmed=confirmed;this.lots=lots;this.verified=verified;this.observed=observed;this.referencePrice=referencePrice;this.direction=direction;this.researchDirection=researchDirection;
         }
@@ -260,7 +260,7 @@ final class FloatingWindow {
         for(ScoutPatrol.AttackView a:attackRows){
             active.add(a.code);
             if(showAttack){boolean ok=live(a);long id=-(long)a.code.hashCode()-2147483649L;
-                Turn row=new Turn(id,a.code,a.name,Double.NaN,a.time,a.lots,ok,ok?a.time:a.quoteTime,a.price,ok?a.direction:0,2);row.eventId=ok?a.id:-1;row.sector=a.sector;row.reason=ok?"方向已核":a.reason;row.detail=a.detail;visibleTurns.add(row);}
+                Turn row=new Turn(id,a.code,a.name,Double.NaN,a.time,a.lots,ok,ok?a.time:a.quoteTime,a.price,ok?a.direction:a.preliminary,2);row.eventId=ok?a.id:-1;row.evidence=a.confidence;row.heat=a.heat;row.sector=a.sector;row.reason=ok?"方向已核":a.reason;row.detail=a.detail;visibleTurns.add(row);}
         }
         if(!showAttack){java.util.HashSet<String> seen=new java.util.HashSet<>();for(Turn t:recentTurns)if(!active.contains(t.code)&&seen.add(t.code)){if(t.sector.equals(SectorIndex.UNKNOWN))t.sector=sectors.sector(t.code);visibleTurns.add(t);}}
         visibleTurns.sort((a,b)->{int cmp=sectors.compare(a.sector,b.sector);return cmp!=0?cmp:a.code.compareTo(b.code);});
@@ -271,7 +271,9 @@ final class FloatingWindow {
         emptyView.setVisibility(visibleTurns.isEmpty()?View.VISIBLE:View.GONE);
         turnList.setVisibility(visibleTurns.isEmpty()?View.GONE:View.VISIBLE);
         int screenH=context.getResources().getDisplayMetrics().heightPixels;
-        int height=Math.min(dp(56)*Math.max(1,visibleTurns.size()),Math.min(dp(336),Math.max(dp(112),screenH-dp(205))));
+        int groups=0;String lastGroup=null;for(Turn t:visibleTurns){if(!t.sector.equals(lastGroup)){groups++;lastGroup=t.sector;}}
+        int desired=dp(76)*Math.max(1,visibleTurns.size())+dp(34)*groups;
+        int height=Math.min(desired,Math.min(dp(336),Math.max(dp(112),screenH-dp(205))));
         turnList.getLayoutParams().height=height;turnList.requestLayout();
         boolean allowed=selectedTurn!=null&&confirmedId==selectedTurn.id;
         chartButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
@@ -297,15 +299,18 @@ final class FloatingWindow {
             TextView volume=text(showAttack?(t.lots>0?t.lots+"張｜":"")+t.reason:t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-            TextView direction=text(t.direction==1?(showAttack?"攻擊偏多 ↑":"預估偏多 ↑"):t.direction==-1?(showAttack?"攻擊偏空 ↓":"預估偏空 ↓"):"方向待核",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
+            TextView direction=text(t.direction==1?(showAttack?(t.eventId>0?"核定偏多 ↑":"初判偏多 ↑"):"預估偏多 ↑"):t.direction==-1?(showAttack?(t.eventId>0?"核定偏空 ↓":"初判偏空 ↓"):"預估偏空 ↓"):"方向不明",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
             if(t.researchDirection!=2){direction.setText(t.direction==1?"原偏多 ↑":t.direction==-1?"原偏空 ↓":"原方向待核");TextView rd=text(t.researchDirection==1?"研偏多 ↑":t.researchDirection==-1?"研偏空 ↓":"研究待核",12,t.researchDirection==1?0xffef5252:t.researchDirection==-1?0xff36a66c:gold);rd.setGravity(Gravity.RIGHT);rd.setSingleLine(true);prediction.addView(rd);}
-            TextView angle=text(showAttack?(t.eventId>0?"已核":"待核"):String.format(Locale.TAIWAN,"%+.1f°",t.angle),16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
-            row.addView(prediction,new LinearLayout.LayoutParams(dp(81),-2));
-            int n=counts.getOrDefault(t.code,1);TextView repeated=text(showAttack?"":n+"次",13,n>1?0xffff886e:0xffaa9b84);repeated.setGravity(Gravity.CENTER);row.addView(repeated,new LinearLayout.LayoutParams(dp(42),-1));
+            String evidence=showAttack?(t.eventId>0?"已核":t.evidence>0?"證據 "+t.evidence+"/3":"未核定"):String.format(Locale.TAIWAN,"%+.1f°",t.angle);
+            TextView angle=text(evidence,showAttack?12:16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
+            if(showAttack){TextView heat=text(Double.isFinite(t.heat)?String.format(Locale.TAIWAN,"熱 %.2f倍",t.heat):"熱度待核",11,0xffc9baa0);heat.setGravity(Gravity.RIGHT);prediction.addView(heat);}
+            row.addView(prediction,new LinearLayout.LayoutParams(dp(92),-2));
+            int n=counts.getOrDefault(t.code,1);TextView repeated=text(showAttack?"":n+"次",13,n>1?0xffff886e:0xffaa9b84);repeated.setGravity(Gravity.CENTER);if(!showAttack)row.addView(repeated,new LinearLayout.LayoutParams(dp(42),-1));
             LinearLayout group=new LinearLayout(context);group.setOrientation(LinearLayout.VERTICAL);group.setTag(t.id);
             if(p==0||!visibleTurns.get(p-1).sector.equals(t.sector)){
                 int nGroup=0,nLong=0,nShort=0;for(Turn item:visibleTurns)if(item.sector.equals(t.sector)){nGroup++;if(item.direction>0)nLong++;if(item.direction<0)nShort++;}
-                TextView sec=text(t.sector+"｜"+nGroup+"檔 多"+nLong+" 空"+nShort,14,gold);sec.setBackgroundColor(0xff38291b);sec.setPadding(dp(5),dp(4),dp(5),dp(4));group.addView(sec,new LinearLayout.LayoutParams(-1,-2));
+                String shortSector=t.sector.replaceFirst("^官方\\s*[｜|]\\s*","").replaceFirst("\\s*[（(][0-9]+[）)]$","");
+                TextView sec=text(shortSector+"｜"+nGroup+"檔 "+(showAttack?"初判 ":"")+"多"+nLong+" 空"+nShort,14,gold);sec.setBackgroundColor(0xff38291b);sec.setPadding(dp(5),dp(4),dp(5),dp(4));group.addView(sec,new LinearLayout.LayoutParams(-1,-2));
             }
             group.addView(row,new LinearLayout.LayoutParams(-1,-2));return group;
         }
