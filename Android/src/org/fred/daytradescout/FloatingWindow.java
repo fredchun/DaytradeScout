@@ -350,7 +350,13 @@ final class FloatingWindow {
     }
     private void launchHistory(){
         if(selectedTurn==null||confirmedId!=selectedTurn.id)return;
-        try{Intent i=new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);i.putExtra("event_id",selectedTurn.eventId);if(showAttack){i.putExtra("inspect_symbol",selectedTurn.code);i.putExtra("inspect_detail",selectedTurn.detail);i.putExtra("inspect_sector",selectedTurn.sector);}context.startActivity(i);setCollapsed(true);}
+        try{Intent i=new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);i.putExtra("event_id",selectedTurn.eventId);if(showAttack){i.putExtra("inspect_symbol",selectedTurn.code);i.putExtra("inspect_detail",selectedTurn.detail);i.putExtra("inspect_sector",selectedTurn.sector);
+                i.putExtra("inspect_name",selectedTurn.name);
+                org.json.JSONObject snap=new org.json.JSONObject();
+                snap.put("symbol",selectedTurn.code).put("stock_name",selectedTurn.name).put("sector",selectedTurn.sector).put("selected_at",System.currentTimeMillis()/1000L).put("observed_ts",selectedTurn.observed).put("event_id",selectedTurn.eventId).put("direction",selectedTurn.direction).put("confirmed",selectedTurn.eventId>0).put("direction_evidence",selectedTurn.evidence).put("cumulative_lots",selectedTurn.lots).put("reason",selectedTurn.reason).put("detail",selectedTurn.detail);
+                if(Double.isFinite(selectedTurn.referencePrice))snap.put("reference_price",selectedTurn.referencePrice);
+                if(Double.isFinite(selectedTurn.heat))snap.put("heat",selectedTurn.heat);
+                i.putExtra("inspect_snapshot",snap.toString());}context.startActivity(i);setCollapsed(true);}
         catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
     }
     void close(){handler.removeCallbacksAndMessages(null);if(attached){attached=false;try{wm.removeView(root);}catch(RuntimeException ignored){}}}
