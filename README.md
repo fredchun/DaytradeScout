@@ -1,5 +1,26 @@
 # DayTradeScout｜當沖偵察機 R1.0 development
 
+## MSO-V R6 策略憲章（2026-12-17 確認）
+
+MSO-V R6 策略憲章｜2026-12-17 使用者確認
+1. 拐角是偵察起點，不直接等同多空方向；維持原有 30° 偵察門檻。
+2. 布林三軌是趨勢結構的主要依據；中軌看方向、上下軌與寬度看擴張/衰竭，
+   %B 看價格位置。BB20 與三分鐘斜率必須使用連續已完成 K 棒；不足即待核。
+3. 大盤方向與同時間 RS 背離用於相對強弱判讀，不將大盤上漲直接視為個股偏多。
+4. 大盤成交額與個股已核實成交量是動能佐證，不等於資金淨流向；
+   五檔失衡只供提前偵察，剩餘空間至少 2 個百分點，無量/無肉/無動/過時不追。
+5. 資料不足或互相矛盾就待核；不補造、不使用未完成 K 棒、不偷看未來。
+6. 原始預估永久保留；新研究方向獨立凍結，以其後 5/10/20 分鐘的完整 K 棒驗證。
+
+拐角負責偵察，結構決定方向，歷史驗證成敗。
+架構固定、數據驗證、策略演進。初始權重與門檻不是已驗證最佳參數，
+必須累積成功與失敗樣本後才可調整；不得因單一案例任意提高門檻或覆寫歷史。
+現階段 SHADOW_ONLY：不更改原警報條件、資料引擎、SQLite、簽章，不自動下單。
+
+現行基準：官方 MIS 上市/上櫃 5 分節點及成交額、個股 1 分K、同步圖表手勢、原始 TURN 證據與平行研究方向。浮窗同時顯示原預估及研究方向；歷史頁長按資訊查看三軌斜率、斜率變化、RS、量額與 5/10/20 分鐘比較。前日回放仍使用 Yahoo 歷史查詢。第41次編譯已成功，後續版本須另驗證。下方較早開發記錄僅供追溯，不代表現行功能狀態。
+
+## 早期開發紀錄
+
 Independent Qt 6.8.3 / C++17 / QML Android application. Research only; no automatic orders or invented signals.
 
 R1.0 foundation: independent schema, read-only explicitly mapped watchlist, 120-second non-reentrant scheduler, volume screening, scan audit, startup watermark and offline tests. Real quote adapters and Android cross-app file access remain unverified; no live patrol is enabled without a validated provider and trading calendar. No mock quote is displayed as live. Android overlay smoke test advanced into R1.0: Qt launcher opens a native system overlay service after user permission; compact gold border, drag/minimize/close, opacity and external app launch. It shows no invented quotes. Live scanner, DOM, evidence generation, history and settings remain pending. Android 16 behavior requires device testing.

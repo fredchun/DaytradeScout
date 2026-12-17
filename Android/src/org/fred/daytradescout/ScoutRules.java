@@ -1,4 +1,20 @@
 package org.fred.daytradescout;
+/**
+ * MSO-V R6 策略憲章｜2026-12-17 使用者確認
+ * 1. 拐角是偵察起點，不直接等同多空方向；維持原有 30° 偵察門檻。
+ * 2. 布林三軌是趨勢結構的主要依據；中軌看方向、上下軌與寬度看擴張/衰竭，
+ *    %B 看價格位置。BB20 與三分鐘斜率必須使用連續已完成 K 棒；不足即待核。
+ * 3. 大盤方向與同時間 RS 背離用於相對強弱判讀，不將大盤上漲直接視為個股偏多。
+ * 4. 大盤成交額與個股已核實成交量是動能佐證，不等於資金淨流向；
+ *    五檔失衡只供提前偵察，剩餘空間至少 2 個百分點，無量/無肉/無動/過時不追。
+ * 5. 資料不足或互相矛盾就待核；不補造、不使用未完成 K 棒、不偷看未來。
+ * 6. 原始預估永久保留；新研究方向獨立凍結，以其後 5/10/20 分鐘的完整 K 棒驗證。
+ *
+ * 拐角負責偵察，結構決定方向，歷史驗證成敗。
+ * 架構固定、數據驗證、策略演進。初始權重與門檻不是已驗證最佳參數，
+ * 必須累積成功與失敗樣本後才可調整；不得因單一案例任意提高門檻或覆寫歷史。
+ * 現階段 SHADOW_ONLY：不更改原警報條件、資料引擎、SQLite、簽章，不自動下單。
+ */
 final class ScoutRules {
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
     // Analysis context and alert freshness are deliberately separate.
@@ -25,6 +41,8 @@ final class ScoutRules {
         return d;
     }
     static String turnShape(double u,double v){
+        if(!Double.isFinite(u)||!Double.isFinite(v))return "待核";
+        if(u==v)return u==0?"走平":u>0?"上漲延續":"下跌延續";
         if(u<0&&v>0)return "向上反轉";
         if(u>0&&v<0)return "向下反轉";
         if(u<=0&&v<=0)return v>u?"下跌減速":"下跌加速";

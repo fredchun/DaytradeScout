@@ -16,7 +16,7 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -266,9 +266,12 @@ final class ScoutPatrol implements AutoCloseable {
         for(int i=0;i<5;i++){JSONObject b=s.get(end-i*60);if(b==null||!b.optBoolean("volume_verified"))return Double.NaN;}
         return sum(s,end,5);
     }
+    // MSO-V R6 六大原則見 ScoutRules.java（2026-12-17）。
     // All features are restricted to the triggering completed candle, not later comparison data.
+    // Score/coverage is signed weighted evidence, not a probability; missing fields are not votes.
+    // Keep the legacy direction immutable; research is a separately stored hypothesis.
     private static JSONObject directionResearch(TreeMap<Long,JSONObject> s,TreeMap<Long,JSONObject> m,HistoryActivity.Feed market,Quote q,long z,long cut,double u,double v,double atr,double angle)throws JSONException{
-        JSONObject out=new JSONObject().put("version","MSOV-R6-shadow-1").put("feature_end_ts",z+60).put("observed_ts",cut)
+        JSONObject out=new JSONObject().put("version","MSOV-R6-shadow-2").put("feature_end_ts",z+60).put("observed_ts",cut)
             .put("legacy_direction",angle>0?1:-1).put("turn_shape",ScoutRules.turnShape(u,v));
         int score=0,coverage=0,priceVote=0,midVote=0;boolean bbReady=false;
         double px=close(s.get(z));
@@ -293,6 +296,18 @@ final class ScoutPatrol implements AutoCloseable {
                 int outer=bw-old>.01?(su>.05&&midVote>0?1:sl<-.05&&midVote<0?-1:0):0;
                 score+=25*midSupport+20*outer;coverage+=45;
                 String state=outer==1?"多方擴張":outer==-1?"空方擴張":bw-old<-.01?"收口":midVote<0&&sl>0?"空方衰竭待核":midVote>0&&su<0?"多方衰竭待核":"結構觀察";
+                // A second three-minute slope needs 26 consecutive completed candles.
+                // Record curvature separately, without changing the initial scoring weights.
+                if(contiguous(s,z,26)){
+                    JSONObject earlier=s.get(z-360);
+                    double eu=earlier.optDouble("upper",Double.NaN),em=earlier.optDouble("mid",Double.NaN),el=earlier.optDouble("lower",Double.NaN);
+                    if(Double.isFinite(eu)&&Double.isFinite(em)&&Double.isFinite(el)){
+                        double prevU=(pu-eu)/(3*atr),prevM=(pm-em)/(3*atr),prevL=(pl-el)/(3*atr);
+                        finite(out,"bb_upper_slope_change",su-prevU);finite(out,"bb_mid_slope_change",sm-prevM);finite(out,"bb_lower_slope_change",sl-prevL);
+                        if(prevM<-.05&&sm>.05&&pb>=.5)state="向上結構反轉候選";
+                        else if(prevM>.05&&sm<-.05&&pb<=.5)state="向下結構反轉候選";
+                    }
+                }
                 out.put("bb_state",state).put("bb_mid_vote",midVote).put("bb_outer_vote",outer);
                 finite(out,"bb_upper_slope",su);finite(out,"bb_mid_slope",sm);finite(out,"bb_lower_slope",sl);finite(out,"bb_width_pct",bw);finite(out,"bb_width_change_pp",bw-old);finite(out,"percent_b",pb);finite(out,"percent_b_change",pb-oldPb);
             }
@@ -313,7 +328,7 @@ final class ScoutPatrol implements AutoCloseable {
                     double amount=cur.optDouble("market_amount_yi",Double.NaN),before=prev.optDouble("market_amount_yi",Double.NaN);
                     finite(out,"market_amount_yi",amount);finite(out,"market_cumulative_yi",cur.optDouble("market_cumulative_yi",Double.NaN));finite(out,"market_amount_ratio",before>0?amount/before:Double.NaN);
                     // Turnover supports the market context; it is activity, never net flow or a direction by itself.
-                    out.put("market_amount_expansion",Double.isFinite(amount)&&before>0&&amount/before>=1.3);
+                    out.put("market_amount_expansion",Double.isFinite(amount)&&Double.isFinite(before)&&before>0?(Object)(amount/before>=1.3):JSONObject.NULL);
                     JSONObject a=s.get(node-60),b=s.get(node-360);
                     if(a!=null&&b!=null&&contiguous(s,node-60,6)){
                         double sr=(close(a)-close(b))/q.ref*100,rs=sr-mr;
@@ -328,6 +343,13 @@ final class ScoutPatrol implements AutoCloseable {
         if(Double.isFinite(va)&&Double.isFinite(vb)&&vb>0&&contiguous(s,z,6)){
             double ratio=va/vb;int vv=ratio>=1.3?ScoutRules.vote((px-close(s.get(z-300)))/atr,.25):0;
             score+=15*vv;coverage+=15;finite(out,"stock_va5",ratio);finite(out,"stock_v5_lots",va/1000);finite(out,"stock_prev_v5_lots",vb/1000);out.put("volume_vote",vv);
+        }
+        // DOM is a snapshot at quote time, not the completed-candle feature cutoff.
+        // Preserve separately as observation evidence; never award a direction vote from it.
+        out.put("dom_quote_ts",q.observed);
+        if(q.bid!=null&&q.ask!=null&&q.bid>=0&&q.ask>=0&&q.bid+q.ask>0){
+            out.put("dom_bid5",q.bid).put("dom_ask5",q.ask);
+            finite(out,"dom_imbalance_pct",100.0*(q.bid-q.ask)/(q.bid+q.ask));
         }
         int dir=ScoutRules.researchDirection(score,coverage,priceVote,midVote,bbReady);
         if(dir!=0&&room(q,dir)<2)dir=0;
@@ -361,7 +383,9 @@ final class ScoutPatrol implements AutoCloseable {
             if(remaining<2)continue;
             x.turnTime=z+60;
             x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("stock_name",q.member.name).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
-            x.turnMetrics.put("direction_research",directionResearch(s,m,market,q,z,cut,u,v,ta,angle));
+            JSONObject research=directionResearch(s,m,market,q,z,cut,u,v,ta,angle);
+            x.turnMetrics.put("direction_research",research);
+            final int researchDir=research.optInt("research_direction",0);
             x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
             // Save and notify immediately in the worker, without waiting for other symbols or MSO-V.
             long eventId=storeTurn(x);boolean saved=eventId>0;x.turnSaved=saved;
@@ -371,7 +395,7 @@ final class ScoutPatrol implements AutoCloseable {
                 final long lots=q.lots;final boolean volumeVerified=b2.optBoolean("volume_verified");
                 // Same last completed close used in historical verification, not a hypothetical execution.
                 final double referencePrice=close(s.lastEntry().getValue());
-                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified,cut,referencePrice,direction);});
+                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified,cut,referencePrice,direction,researchDir);});
             }
         }
         if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}

@@ -21,9 +21,9 @@ final class FloatingWindow {
     private LinearLayout root,body,header;
     private TextView clock,mini,badgeView,listTitle,emptyView,yahooButton,chartButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
     private static final class Turn {
-        final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction;
-        Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction){
-            this.id=id;this.code=code;this.name=name;this.angle=angle;this.confirmed=confirmed;this.lots=lots;this.verified=verified;this.observed=observed;this.referencePrice=referencePrice;this.direction=direction;
+        final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
+        Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction,int researchDirection){
+            this.id=id;this.code=code;this.name=name;this.angle=angle;this.confirmed=confirmed;this.lots=lots;this.verified=verified;this.observed=observed;this.referencePrice=referencePrice;this.direction=direction;this.researchDirection=researchDirection;
         }
     }
     private final java.util.ArrayList<Turn> recentTurns=new java.util.ArrayList<>();
@@ -213,18 +213,19 @@ final class FloatingWindow {
                         if(t>0&&t+60<=observed&&t>latest&&Double.isFinite(price)&&price>0){latest=t;referencePrice=price;}
                     }
                     int direction=m.optInt("direction",0);if(direction==0)direction=payload.optInt("direction",0);
-                    recentTurns.add(new Turn(c.getLong(0),code,name,angle,confirmed,m.optLong("quote_lots"),m.optBoolean("volume_unit_verified"),observed,referencePrice,direction));
+                    org.json.JSONObject research=m.optJSONObject("direction_research");
+                    recentTurns.add(new Turn(c.getLong(0),code,name,angle,confirmed,m.optLong("quote_lots"),m.optBoolean("volume_unit_verified"),observed,referencePrice,direction,research==null?2:research.optInt("research_direction",0)));
                 }catch(Exception ignored){}
             }
         }catch(Exception ignored){}
         sortTurns();
     }
-    void showTurn(long id,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction){
+    void showTurn(long id,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){
         if(!attached)return;
         String d=dateText(confirmed,"yyyy-MM-dd");
         if(!d.equals(turnDay)){recentTurns.clear();selectedTurn=null;confirmedId=-1;lastTapId=-1;explicitSelection=false;turnDay=d;}
         for(Turn t:recentTurns)if(t.id==id)return;
-        recentTurns.add(new Turn(id,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction));sortTurns();
+        recentTurns.add(new Turn(id,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection));sortTurns();
         renderTurns(true);setCollapsed(false);
         root.post(()->{if(attached){clamp();update();}});
     }
@@ -277,6 +278,7 @@ final class FloatingWindow {
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
             TextView direction=text(t.direction==1?"預估偏多 ↑":t.direction==-1?"預估偏空 ↓":"方向待核",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
+            if(t.researchDirection!=2){direction.setText(t.direction==1?"原偏多 ↑":t.direction==-1?"原偏空 ↓":"原方向待核");TextView rd=text(t.researchDirection==1?"研偏多 ↑":t.researchDirection==-1?"研偏空 ↓":"研究待核",12,t.researchDirection==1?0xffef5252:t.researchDirection==-1?0xff36a66c:gold);rd.setGravity(Gravity.RIGHT);rd.setSingleLine(true);prediction.addView(rd);}
             TextView angle=text(String.format(Locale.TAIWAN,"%+.1f°",t.angle),16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
             row.addView(prediction,new LinearLayout.LayoutParams(dp(81),-2));
             int n=counts.getOrDefault(t.code,1);TextView repeated=text(n+"次",13,n>1?0xffff886e:0xffaa9b84);repeated.setGravity(Gravity.CENTER);row.addView(repeated,new LinearLayout.LayoutParams(dp(42),-1));
