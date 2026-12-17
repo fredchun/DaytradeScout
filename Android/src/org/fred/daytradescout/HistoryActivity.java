@@ -184,7 +184,7 @@ public final class HistoryActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff0b0b0c);root.setPadding(dp(5),dp(3),dp(5),dp(3));
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets z=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left+dp(5),z.top+dp(3),z.right+dp(5),z.bottom+dp(3));return insets;});
         LinearLayout header=new LinearLayout(this);stockTitle=label("歷史驗證 R5",16);stockTitle.setTextColor(GOLD);stockTitle.setSingleLine(true);stockTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);header.addView(stockTitle,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("拐點回溯",this::turnHistory),.44f);add(header,button("巡邏紀錄",this::audit),.36f);add(header,button("返回",this::finish),.25f);root.addView(header);
-        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("核實 Copy",this::copyVerification),.95f);root.addView(top);
+        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("核實貼圖",this::shareVerificationImage),.95f);root.addView(top);
         selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(38)));
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));info.setOnLongClickListener(v->{showDirectionResearch();return true;});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
@@ -213,7 +213,7 @@ public final class HistoryActivity extends Activity {
         // Do not accidentally select a different stock's original event.
         loading=true;events.clear();selector.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,java.util.Collections.singletonList("人工研判｜"+inspectSymbol)));loading=false;
         event=null;cursor=null;lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerBars=new JSONArray();lowerEventId=-1;
-        symbol.setText(inspectSymbol);stockTitle.setText(inspectSymbol.split("\\.",2)[0]+" "+inspectName);info.setText(inspectSymbol+" "+inspectName+"｜"+inspectSector+"\n"+snapshotLine(inspectSnapshot)+"\n取樣中；核實 Copy 可複製完整證據");chart.invalidate();
+        symbol.setText(inspectSymbol);stockTitle.setText(inspectSymbol.split("\\.",2)[0]+" "+inspectName);info.setText(inspectSymbol+" "+inspectName+"｜"+inspectSector+"\n"+snapshotLine(inspectSnapshot)+"\n取樣中；核實貼圖 可複製完整證據");chart.invalidate();
         message("人工研判取樣，不產生攻擊警訊");
         captureOrToday();
     }
@@ -463,7 +463,7 @@ public final class HistoryActivity extends Activity {
     private void updateInfo(){
         if(event==null)return;
         if("TURN".equals(event.kind)){JSONObject m=event.original.optJSONObject("metrics");String shape=m==null?"待核":m.optString("turn_shape",ScoutRules.turnShape(m.optDouble("previous_move",Double.NaN),m.optDouble("current_move",Double.NaN)));info.setText(event.symbol+" "+stockName(event)+"｜"+frozenTurnForecast(event)+"｜"+shape+"\n"+turnR4Evidence(event)+"\n長按原始證據及方向評估");return;}
-        if(event.kind.equals("MANUAL")){JSONObject e=event.original.optJSONObject("trade_evidence");JSONObject snap=selectionEvidence(event);info.setText(event.symbol+" "+stockName(event)+"｜人工研判，非警報\n"+snapshotLine(snap)+"\n"+(e==null?"人工取樣五檔待核":"人工取樣 買 "+e.optString("bid5","待核")+"／賣 "+e.optString("ask5","待核")+"｜報價 "+e.optString("quote_price","待核"))+"\n核實 Copy：複製完整證據");return;}
+        if(event.kind.equals("MANUAL")){JSONObject e=event.original.optJSONObject("trade_evidence");JSONObject snap=selectionEvidence(event);info.setText(event.symbol+" "+stockName(event)+"｜人工研判，非警報\n"+snapshotLine(snap)+"\n"+(e==null?"人工取樣五檔待核":"人工取樣 買 "+e.optString("bid5","待核")+"／賣 "+e.optString("ask5","待核")+"｜報價 "+e.optString("quote_price","待核"))+"\n核實貼圖：複製完整證據");return;}
         JSONArray original=arr(event.original,"stock");String title=event.kind.equals("DEMO")?"純模擬":event.kind.equals("REPLAY")?"事後回放｜非當時警報":event.kind.startsWith("L")?"Scout "+event.kind+"｜原始警報":event.kind.equals("TURN")?frozenTurnForecast(event):event.kind.equals("ATTACK")?"攻擊方向已核｜"+frozenTurnForecast(event):"人工取樣｜非警報";
         if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(event.kind.equals("ATTACK")&&metrics!=null){info.setText(event.symbol+" "+stockName(event)+"｜"+title+"\n連續五檔與成交價格核驗"+turnPriceEvidence(event)+"\n原始攻擊證據｜長按詳情");return;}if(event.kind.equals("TURN")&&metrics!=null){info.setText(title+"｜"+String.format(Locale.TAIWAN,"%+.1f°",metrics.optDouble("stock_angle"))+"\n拐點 "+dt(metrics.optLong("pivot_ts")).format(HMS)+"｜確認 "+dt(metrics.optLong("confirmed_ts")).format(HMS)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
         HashMap<Long,JSONObject> lookup=new HashMap<>();for(JSONObject b:rows(arr(event.external,"stock")))lookup.put(time(b),b);
@@ -485,7 +485,7 @@ public final class HistoryActivity extends Activity {
             if(a.external!=null){ContentValues v=new ContentValues();v.put("event_id",id);v.put("created_ts",now());v.put("source",a.source);v.put("payload",a.external.toString());db.insertOrThrow("checks",null,v);}
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
-        refresh(id);message(a.message);if(a.copyVerification&&event!=null&&event.id==id)copyVerification();
+        refresh(id);message(a.message);if(a.copyVerification&&event!=null&&event.id==id)shareVerificationImage();
     }
     private String input(){try{return normalized(symbol.getText().toString());}catch(Exception e){message(e.getMessage());return null;}}
     private void captureOrToday(){
@@ -620,6 +620,26 @@ public final class HistoryActivity extends Activity {
             for(String k:new String[]{"upper","mid","lower"})out.append(b.optString(k,"待核")).append("/");
             out.append('\n');n++;
         }if(n==0)out.append("此視窗無有效資料\n");
+    }
+    private void shareVerificationImage(){
+        if(event==null||chart.getWidth()==0||chart.getHeight()==0){message("請先取得核實圖");return;}
+        try{
+            Event e=event;JSONObject snap=selectionEvidence(e),trade=e.original.optJSONObject("trade_evidence"),m=e.original.optJSONObject("metrics");
+            String detail=e.symbol+" "+stockName(e)+"｜"+SectorIndex.load().frozen(e.original,e.symbol)+"\n事件 #"+e.id+"｜"+stamp(e.cut)+"\n"+info.getText()+"\n"+snapshotLine(snap);
+            if(snap!=null)detail+="\n觀測 "+reportTime(snap.optLong("observed_ts"))+"｜參考價 "+snap.optString("reference_price","待核")+"｜累計張 "+snap.optString("cumulative_lots","待核")+"\n"+snap.optString("detail","");
+            if(trade!=null)detail+="\n原始取樣："+trade.toString();
+            if(m!=null)detail+="\n原始事件："+m.toString();
+            if(e.turnEval!=null)detail+="\n方向評估："+e.turnEval.toString();
+            int w=Math.max(chart.getWidth(),720),pad=24;
+            android.text.TextPaint paint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);paint.setColor(WHITE);paint.setTextSize(26);
+            android.text.StaticLayout layout=android.text.StaticLayout.Builder.obtain(detail,0,detail.length(),paint,w-pad*2).setBreakStrategy(0).build();
+            int ch=Math.round(chart.getHeight()*(float)w/chart.getWidth()),h=layout.getHeight()+ch+pad*3;
+            Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);Canvas cv=new Canvas(b);cv.drawColor(0xff101012);cv.save();cv.translate(pad,pad);layout.draw(cv);cv.restore();cv.save();cv.translate(0,layout.getHeight()+pad*2);cv.scale((float)w/chart.getWidth(),(float)ch/chart.getHeight());chart.draw(cv);cv.restore();
+            ContentValues values=new ContentValues();values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,"Scout_"+e.symbol+"_"+now()+".png");values.put(android.provider.MediaStore.Images.Media.MIME_TYPE,"image/png");values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH,"Pictures/DayTradeScout");
+            android.net.Uri uri=getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values);if(uri==null)throw new IOException("無法建立圖片");
+            try(OutputStream os=getContentResolver().openOutputStream(uri)){if(os==null||!b.compress(Bitmap.CompressFormat.PNG,100,os))throw new IOException("圖片寫入失敗");}finally{b.recycle();}
+            Intent send=new Intent(Intent.ACTION_SEND);send.setType("image/png");send.putExtra(Intent.EXTRA_STREAM,uri);send.setClipData(ClipData.newUri(getContentResolver(),"核實圖",uri));send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(Intent.createChooser(send,"分享核實圖"));
+        }catch(Exception ex){message("核實圖產生失敗："+ex.getMessage());}
     }
     private void copyVerification(){
         if(event==null){
