@@ -72,6 +72,21 @@ public final class HistoryActivity extends Activity {
         if(interval.equals("1m"))throw new IOException("PChome 指定日期1分K待核，禁止Yahoo替代");
         return fetchYahoo(sym,interval);
     }
+    // Permanent rule: PChome Msg46 only. Retrospective display is NOT verified evidence.
+    // Msg46 has no trading date or confirmed quantity unit; never persist this as a scored verification.
+    private static Feed pchomePreview(String sym,String d)throws Exception{
+        if(!d.equals(day(now())))throw new IOException("PChome 無指定歷史日期，保留原始證據");
+        PchomeMinute.Snapshot pc=PchomeMinute.fetch(sym.split("\\\\.",2)[0],System.currentTimeMillis()+15000);
+        if(!day(pc.received).equals(d))throw new IOException("跨日快照");
+        long midnight=LocalDate.parse(d).atStartOfDay(TW).toEpochSecond();
+        int cutoff=(int)Math.min(48600,pc.received-midnight);
+        JSONArray bars=new JSONArray();
+        for(PchomeMinute.Bar b:PchomeMinute.aggregate(pc.ticks,cutoff)){
+            bars.put(new JSONObject().put("t",midnight+b.minute*60L).put("o",b.o/100.0).put("h",b.h/100.0).put("l",b.l/100.0).put("c",b.c/100.0).put("v",JSONObject.NULL).put("pchome_raw_qty",b.raw).put("volume_verified",false).put("date_verified",false));
+        }
+        if(bars.length()==0)throw new IOException("PChome 無已完成1分K");
+        return new Feed(bars,PchomeMinute.SOURCE,pc.received);
+    }
     private static Feed fetchYahoo(String sym,String interval)throws Exception{
         if(interval.equals("1m"))throw new IOException("禁止 Yahoo 個股1分K");
         String last="";int sec=interval.equals("5m")?300:60;
@@ -342,6 +357,10 @@ public final class HistoryActivity extends Activity {
                 }catch(Exception ex){result=null;error=ex.getMessage();}
             }
             if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
+            if(result==null&&d.equals(day(now()))){
+                try{Feed preview=pchomePreview(sym,d);result=bands(preview.bars);label="PChome 快照 "+result.length()+"根｜日期／量待核";}
+                catch(Exception ex){error=ex.getMessage();}
+            }
             if(result==null&&error.isEmpty())error="PChome 指定日期行情待核";
             final JSONArray data=result;final String title=label;final String fail=error;
             runOnUiThread(()->{
@@ -488,6 +507,7 @@ public final class HistoryActivity extends Activity {
         if(z.getDayOfWeek().getValue()<=5&&minute>=540&&minute<810)capture();else todayReplay();
     }
     private void todayReplay(){
+        if(event!=null){loadLower(event,true);return;}
         String sym=input();if(sym==null)return;
         final String d=day(now());
         run(()->{Feed s=fetch(sym,"1m"),m=null;String error="";
@@ -527,7 +547,7 @@ public final class HistoryActivity extends Activity {
             Result a=new Result();a.kind="REPLAY";a.symbol=sym;a.cut=cut;a.original=payload(original,market,s,m,d,"Yahoo retrospective");a.external=payload(slice(all,d,s.received,60),slice(m.bars,d,m.received,300),s,m,d,"Yahoo replay");a.source="Yahoo replay";a.message="前日真實分K回放｜事後重建，不是當時警報";return a;});
     }
     private void verify(){
-        if(event==null){todayReplay();return;}if(event.kind.equals("DEMO")){message("模擬不能用真實行情核實");return;}
+        if(event==null){todayReplay();return;}if(!event.kind.equals("DEMO")){loadLower(event,true);return;}if(event.kind.equals("DEMO")){message("模擬不能用真實行情核實");return;}
         final long id=event.id;final String d=day(event.cut),sym=event.symbol;
         if(LocalDate.parse(d).isBefore(dt(now()).toLocalDate().minusDays(7))){message("超出近期查詢範圍，保留已存資料");return;}
         run(()->{String ix=sym.endsWith(".TWO")?"^TWOII":"^TWII";Feed m=d.equals(day(now()))?fetch(ix,"5m"):fetchYahoo(ix,"5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
