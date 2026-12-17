@@ -68,9 +68,12 @@ public final class HistoryActivity extends Activity {
     static final class Feed {JSONArray bars;String url;long received;JSONObject evidence;Feed(JSONArray b,String u,long t){bars=b;url=u;received=t;}}
     static Feed fetch(String sym,String interval)throws Exception{
         if(interval.equals("5m")&&(sym.equals("^TWII")||sym.equals("^TWOII")))return fetchMisIndex(sym);
+        // Permanent user rule: never fetch Yahoo individual-stock 1m, including fallback.
+        if(interval.equals("1m"))throw new IOException("PChome 指定日期1分K待核，禁止Yahoo替代");
         return fetchYahoo(sym,interval);
     }
     private static Feed fetchYahoo(String sym,String interval)throws Exception{
+        if(interval.equals("1m"))throw new IOException("禁止 Yahoo 個股1分K");
         String last="";int sec=interval.equals("5m")?300:60;
         for(String host:new String[]{"query1.finance.yahoo.com","query2.finance.yahoo.com"}){
             String url="https://"+host+"/v8/finance/chart/"+URLEncoder.encode(sym,"UTF-8")+"?range=5d&interval="+interval+"&includePrePost=false";
@@ -184,7 +187,7 @@ public final class HistoryActivity extends Activity {
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff0b0b0c);root.setPadding(dp(5),dp(3),dp(5),dp(3));
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets z=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left+dp(5),z.top+dp(3),z.right+dp(5),z.bottom+dp(3));return insets;});
         LinearLayout header=new LinearLayout(this);stockTitle=label("歷史驗證 R5",16);stockTitle.setTextColor(GOLD);stockTitle.setSingleLine(true);stockTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);header.addView(stockTitle,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("拐點回溯",this::turnHistory),.44f);add(header,button("巡邏紀錄",this::audit),.36f);add(header,button("返回",this::finish),.25f);root.addView(header);
-        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("核實貼圖",this::shareVerificationImage),.95f);root.addView(top);
+        LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("PChome 核實",this::verify),1.1f);add(top,button("核實貼圖",this::shareVerificationImage),.95f);root.addView(top);
         selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(38)));
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));info.setOnLongClickListener(v->{showDirectionResearch();return true;});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
@@ -339,15 +342,7 @@ public final class HistoryActivity extends Activity {
                 }catch(Exception ex){result=null;error=ex.getMessage();}
             }
             if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
-            if(result==null){
-                try{
-                    Feed feed=fetch(sym,"1m");
-                    result=slice(bands(feed.bars),d,feed.received,60);
-                    if(result.length()==0)throw new IOException("指定交易日無1分K");
-                    long age=now()-time(result.getJSONObject(result.length()-1))-60;
-                    label="Yahoo 1分K"+(d.equals(day(now()))&&age>120?"｜延遲 "+Math.max(1,age/60)+"分":"｜歷史");
-                }catch(Exception ex){result=null;error=ex.getMessage();}
-            }
+            if(result==null&&error.isEmpty())error="PChome 指定日期行情待核";
             final JSONArray data=result;final String title=label;final String fail=error;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing()||generation!=lowerGeneration||event==null||event.id!=e.id)return;
@@ -475,7 +470,7 @@ public final class HistoryActivity extends Activity {
         info.setText(out);
     }
     private void run(Work task){
-        if(busy||db==null){message("已有查詢或資料庫未就緒");return;}busy=true;message("查詢 Yahoo…");
+        if(busy||db==null){message("已有查詢或資料庫未就緒");return;}busy=true;message("查詢 PChome…");
         worker.submit(()->{try{Result a=task.run();runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;try{save(a);}catch(Exception e){message("保存失敗："+e.getMessage());}});}catch(Exception ex){runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;message("待核："+ex.getMessage());});}});
     }
     private void save(Result a)throws Exception{
@@ -536,8 +531,8 @@ public final class HistoryActivity extends Activity {
         final long id=event.id;final String d=day(event.cut),sym=event.symbol;
         if(LocalDate.parse(d).isBefore(dt(now()).toLocalDate().minusDays(7))){message("超出近期查詢範圍，保留已存資料");return;}
         run(()->{String ix=sym.endsWith(".TWO")?"^TWOII":"^TWII";Feed m=d.equals(day(now()))?fetch(ix,"5m"):fetchYahoo(ix,"5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
-            Feed s=fetch(sym,"1m");JSONArray stock=slice(bands(s.bars),d,s.received,60),market=slice(m.bars,d,m.received,300);if(stock.length()==0||market.length()==0)throw new IOException("指定日期資料不足");
-            Result a=new Result();a.id=id;a.source=d.equals(day(now()))?"Yahoo 個股 / MIS 大盤":"Yahoo 歷史";a.external=payload(stock,market,s,m,d,a.source);a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";a.copyVerification=true;return a;});
+            Feed s=ScoutPatrol.captureLive(this,sym,"PChome");JSONArray stock=slice(bands(s.bars),d,s.received,60),market=slice(m.bars,d,m.received,300);if(stock.length()==0||market.length()==0)throw new IOException("指定日期資料不足");
+            Result a=new Result();a.id=id;a.source="PChome 個股 / MIS 大盤";a.external=payload(stock,market,s,m,d,a.source);a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";a.copyVerification=true;return a;});
     }
     private void demo(){
         if(busy||db==null)return;
