@@ -33,6 +33,20 @@ public class AttackRulesTest {
         check(staggered.size()==3,"duplicate preserves valid samples");
         check(AttackRules.append(staggered,new AttackRules.Sample(250,1600,900,100,50.3)),"new opposite trade");
         check(AttackRules.evaluate(staggered,1,1,.1).direction==0,"latest opposite move veto");
-        System.out.println("AttackRules R2 direction-first tests passed");
+        AttackRules.Result lowHeat=AttackRules.evaluate(scenario(50,1,1,30),2,1,.1);
+        check(lowHeat.direction==0&&lowHeat.preliminary==1,"low heat retains bullish hypothesis");
+        AttackRules.Result coldShort=AttackRules.evaluate(scenario(50,-1,-1,30),2,-1,.1);
+        check(coldShort.direction==0&&coldShort.preliminary==-1,"low heat retains bearish hypothesis");
+        check(AttackRules.evaluate(scenario(50,1,1,90),Double.NaN,1,.1).preliminary==1,"missing baseline does not erase direction");
+        check(AttackRules.evaluate(scenario(50,-1,1,90),1,1,.1).preliminary==0,"false support vetoes preliminary");
+        check(AttackRules.evaluate(scenario(50,1,-1,90),1,1,.1).preliminary==0,"opposite book vetoes preliminary");
+        check(AttackRules.evaluate(scenario(50,1,1,90),1,0,.1).preliminary==1,"price and book preliminary without BB");
+        ArrayDeque<AttackRules.Sample> one=new ArrayDeque<>();
+        AttackRules.append(one,new AttackRules.Sample(100,1000,900,100,50));
+        check(AttackRules.evaluate(one,1,0,.1).preliminary==0,"book alone not directional");
+        check(AttackRules.evaluate(one,1,1,.1).preliminary==1,"completed structure gives preliminary");
+        check(AttackRules.evaluate(one,1,-1,.1).preliminary==0,"single contradictory book veto");
+        check(AttackRules.evaluate(staggered,1,1,.1).preliminary==0,"latest opposite move invalidates preliminary");
+        System.out.println("AttackRules R3 direction-first tests passed");
     }
 }
