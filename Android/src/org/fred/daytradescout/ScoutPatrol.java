@@ -184,7 +184,7 @@ final class ScoutPatrol implements AutoCloseable {
         synchronized(layerLock){
             if(closed||attacks.get(a.member.code)!=a||!session(now()))return;
             a.structure=dir;a.contextDir=p!=0&&mid!=-p?p:0;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=why;
-            ArrayDeque<AttackRules.Sample> recent=new ArrayDeque<>();for(AttackRules.Sample v:a.samples)if(now()-v.time<=AttackRules.STALE)recent.add(v);
+            ArrayDeque<AttackRules.Sample> recent=new ArrayDeque<>();for(AttackRules.Sample sample:a.samples)if(now()-sample.time<=AttackRules.STALE)recent.add(sample);
             AttackRules.Result preliminaryResult=AttackRules.evaluate(recent,a.baseline,a.contextDir,tick(q.price));
             a.preliminary=preliminaryResult.preliminary;a.confidence=preliminaryResult.confidence;a.preliminaryTs=z+60;
             a.marketReason=marketKnown?"大盤環境已核":"大盤待核（個股獨立）";
