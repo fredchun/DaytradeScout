@@ -45,7 +45,7 @@ final class AttackRules {
         ArrayList<Sample> xs=new ArrayList<>(q);
         if(xs.size()<3)return new Result(0,0,0,Double.NaN,0,Double.NaN,false,false);
         Sample last=xs.get(xs.size()-1),first=last;
-        for(int i=xs.size()-2;i>=0;i--){Sample p=xs.get(i);if(last.time-p.time>90)break;first=p;}
+        for(int i=xs.size()-2;i>=0;i--){Sample p=xs.get(i);if(last.time-p.time>WINDOW)break;first=p;}
         int start=xs.indexOf(first),n=0,up=0,down=0;double im=0;
         for(int i=start+1;i<xs.size();i++){
             Sample a=xs.get(i-1),b=xs.get(i);double imbalance=b.imbalance(),rate=speed(a,b);
@@ -62,6 +62,9 @@ final class AttackRules {
         int pd=Math.abs(move)>=MIN_MOVE_PP-1e-9&&Math.abs(last.price-first.price)>=tick-1e-9?(move>0?1:-1):0;
         boolean conflict=(pd>0&&avg<=-IMBALANCE)||(pd<0&&avg>=IMBALANCE)||(structure!=0&&pd!=0&&structure!=pd);
         int support=pd>0?up:pd<0?down:0;
+        Sample previous=xs.get(xs.size()-2);
+        boolean latestOpposite=pd!=0&&pd*(last.price-previous.price)<0;
+        conflict=conflict||latestOpposite;
         int dir=n>=2&&last.time-first.time>=30&&pd!=0&&!conflict&&structure==pd&&support>=2&&support*3>=n*2&&pd*avg>=IMBALANCE&&heat>=ENTER_HEAT?pd:0;
         return new Result(dir,support,n,heat,move,avg,Double.isFinite(heat)&&heat<EXIT_HEAT,conflict);
     }
