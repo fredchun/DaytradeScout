@@ -26,12 +26,13 @@ public class ScoutService extends Service {
             PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ScoutService.class).setAction(STOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             PendingIntent open=PendingIntent.getActivity(this,2,new Intent(this,ScoutActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder nb=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,channel):new Notification.Builder(this);
-            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"結束確認",stop);
+            nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("拐點120秒｜攻擊30秒｜唯讀").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"結束確認",stop);
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
             if(overlay==null){try(android.database.sqlite.SQLiteDatabase db=ScoutPatrol.openHistory(this)){}overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
             if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
+                @Override public void layers(int total,java.util.List<ScoutPatrol.AttackView> rows){if(overlay!=null)overlay.setLayers(total,rows);}
                 @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);}
             });patrol.start();}
         } catch(Exception e){
