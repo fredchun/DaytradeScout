@@ -335,7 +335,7 @@ final class FloatingWindow {
         idleFrame.setContentDescription("展開當沖偵察機｜有效攻擊 "+n);
         background();
     }
-    private void toggleVolumeSource(){String next="PChome".equals(ScoutPatrol.selectedSource(context))?"Yahoo":"PChome";ScoutPatrol.setSelectedSource(context,next);Toast.makeText(context,"下輪採用 "+next+" 成交量，不混用來源",Toast.LENGTH_SHORT).show();}
+    private void toggleVolumeSource(){ScoutPatrol.setSelectedSource(context,"PChome");Toast.makeText(context,"固定 PChome 1分K及成交量",Toast.LENGTH_SHORT).show();}
     private void cycleOpacity(){opacity=opacity==208?160:opacity==160?240:208;background();}
     private void launchMtk(){
         if(selectedTurn==null||confirmedId!=selectedTurn.id)return;
