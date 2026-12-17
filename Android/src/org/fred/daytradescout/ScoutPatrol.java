@@ -67,7 +67,7 @@ final class ScoutPatrol implements AutoCloseable {
     private static boolean session(long t){return dt(t).getDayOfWeek().getValue()<=5&&ScoutRules.minimum(minute(t))>0;}
     private static class Member{String code,name,market;Member(String c,String n,String m){code=c;name=n;market=m;}}
     private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref;Long bid,ask;boolean exactSeconds;String error="";}
-    private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed,stockReady,turnSaved;long confirmed,cut,turnTime;JSONObject original,metrics,turnMetrics,turnOriginal;}
+    private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed,stockReady,turnSaved;long confirmed,cut,turnTime;JSONObject original,metrics,turnMetrics,turnOriginal,turnEval;}
     ScoutPatrol(Context c,Listener l){context=c.getApplicationContext();listener=l;}
     void start(){handler.post(tick);handler.post(attackTick);}
     private final Runnable attackTick=new Runnable(){public void run(){
@@ -104,7 +104,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(dom==0&&(!turn||(!warm&&imbalance<AttackRules.IMBALANCE)))return;
             AttackState a=new AttackState(q,b==null?Double.NaN:b.baseline);
             JSONObject r=turnMetrics==null?null:turnMetrics.optJSONObject("direction_research");
-            if(r!=null){long ts=r.optLong("feature_end_ts");int pv=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote");double signed=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):0;
+            if(r!=null&&!TurnIntegrity.CONFLICT.equals(turnMetrics.optString("state"))){long ts=r.optLong("feature_end_ts");int pv=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote");double signed=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):0;
                 if(ts>0&&now()-ts<=120&&pv!=0&&mid!=-pv&&signed*pv> -AttackRules.IMBALANCE){a.contextDir=pv;a.structureTs=ts;a.preliminary=pv;a.preliminaryTs=ts;a.confidence=1;}}
             a.reason=a.preliminary!=0?"初判｜等待五檔複查":"等待首次有效取樣";
             JSONObject p=new JSONObject().put("reason",dom>0?"DOM_WATCH":"TURN_WARM").put("quote_ts",q.observed).put("price",q.price).put("sector",sectors.sector(q.symbol));
@@ -579,32 +579,46 @@ final class ScoutPatrol implements AutoCloseable {
         long last=s.lastKey();x.cut=cut;
         if(!ScoutRules.contextFresh(cut,last+60,60)){x.reason="1分K過期 "+(cut-last-60)+"秒";return x;}
         x.stockReady=true;
-        // First examine stock independently, without requiring a market turn or verified chart-volume units.
-        // Inspect each newly completed 1m bar within the alert freshness window. Freeze only data already available at observation.
+        // R4: raw completed-bar evidence is immutable; direction assessment is a separate decision.
+        // Inspect both completed bars, but publish at most one current assessment for this stock/scan.
+        long latestId=-1;JSONArray evidenceIds=new JSONArray();
         for(long z=last-60;z<=last;z+=60){
             if(closed||Thread.currentThread().isInterrupted()||now()>roundDeadline||z+60<=watermark||cut-z-60>120||cut<z+60)continue;
             JSONObject b0=s.get(z-120),b1=s.get(z-60),b2=s.get(z);
             if(b0==null||b1==null||b2==null)continue;
             double ta=atr(s,z),u=close(b1)-close(b0),v=close(b2)-close(b1),angle=ScoutRules.stockTurn(u,v,ta);
             if(!Double.isFinite(angle))continue;
-            int direction=angle>0?1:-1;double remaining=room(q,direction);
-            if(remaining<2)continue;
-            x.turnTime=z+60;
-            x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("stock_name",q.member.name).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
+            Check obs=new Check();obs.quote=q;obs.cut=cut;obs.turnTime=z+60;
+            obs.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("event_schema","TURN-R4").put("stock_angle",angle).put("angle_delta",angle).put("stock_name",q.member.name).put("atr",ta).put("previous_move",u).put("current_move",v).put("turn_shape",ScoutRules.turnShape(u,v)).put("pivot_ts",z).put("bar_time",z+60).put("confirmed_ts",z+60).put("detected_at",cut).put("observed_ts",cut).put("source_time",q.observed).put("bar_close",close(b2)).put("direction",0).put("direction_state","PENDING").put("room_long_pp",room(q,1)).put("room_short_pp",room(q,-1)).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","角度為結構變化，不是方向預測；方向評估另表");
             JSONObject research=directionResearch(s,m,market,q,z,cut,u,v,ta,angle);
-            x.turnMetrics.put("direction_research",research).put("sector",sectors.sector(q.symbol)).put("sector_asof",sectors.asof).put("sector_source",sectors.source);
-            final int researchDir=research.optInt("research_direction",0);
-            x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
-            // Save and notify immediately in the worker, without waiting for other symbols or MSO-V.
-            long eventId=storeTurn(x);boolean saved=eventId>0;x.turnSaved=saved;
-            if(saved){
-                turnCount.incrementAndGet();
-                final String code=q.symbol,name=q.member.name;final long confirmedTime=z+60;
-                final long lots=q.lots;final boolean volumeVerified=b2.optBoolean("volume_verified");
-                // Same last completed close used in historical verification, not a hypothetical execution.
-                final double referencePrice=close(s.lastEntry().getValue());
-                handler.post(()->{if(!closed&&session(now()))listener.turn(eventId,code,name,angle,confirmedTime,lots,volumeVerified,cut,referencePrice,direction,researchDir);});
+            obs.turnMetrics.put("direction_research",research).put("sector",sectors.sector(q.symbol)).put("sector_asof",sectors.asof).put("sector_source",sectors.source);
+            obs.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",obs.turnMetrics).put("rule_version","TURN-R4").put("direction",0);
+            long eventId=storeTurn(obs);
+            if(eventId>0){
+                turnCount.incrementAndGet();x.turnSaved=true;latestId=eventId;evidenceIds.put(eventId);
+                x.turnTime=obs.turnTime;x.turnMetrics=obs.turnMetrics;x.turnOriginal=obs.turnOriginal;
             }
+        }
+        if(latestId>0){
+            JSONObject r=new JSONObject();
+            JSONObject b0=s.get(last-120),b1=s.get(last-60),b2=s.get(last);
+            if(b0!=null&&b1!=null&&b2!=null){
+                double ta=atr(s,last),u=close(b1)-close(b0),v=close(b2)-close(b1);
+                if(Double.isFinite(ta)&&ta>0)r=directionResearch(s,m,market,q,last,cut,u,v,ta,ScoutRules.angle(u/ta,v/ta));
+            }
+            long evaluated=now();
+            double imbalance=q.bid!=null&&q.ask!=null&&q.bid>=0&&q.ask>=0&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):Double.NaN;
+            boolean bookFresh=Double.isFinite(imbalance)&&q.observed<=evaluated&&q.received<=evaluated&&evaluated-q.observed<=(q.exactSeconds?30:75)&&evaluated-q.received<=35;
+            TurnIntegrity.Assessment a=TurnIntegrity.assess(r.optInt("price_vote"),r.optDouble("price_move3_atr",Double.NaN),r.optDouble("price_move5_atr",Double.NaN),imbalance,bookFresh);
+            JSONObject ev=new JSONObject().put("state",a.state).put("preliminary_direction",a.preliminary).put("direction",a.direction).put("reason",a.reason).put("bar_time",x.turnTime).put("feature_end_ts",last+60).put("detected_at",cut).put("evaluated_at",evaluated).put("source_time",q.observed).put("reference_price",q.price).put("reference_price_type","observed_quote_not_fill").put("book_fresh",bookFresh).put("evidence_ids",evidenceIds).put("direction_research",r).put("rule_version","TURN-R4");
+            finite(ev,"snapshot_imbalance",imbalance);
+            ev.put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
+            saveDirectionEval(latestId,q.symbol,cut,evaluated,ev);
+            x.turnEval=ev;
+            final long id=latestId,bar=x.turnTime;final double angle=x.turnMetrics.optDouble("stock_angle"),barPrice=x.turnMetrics.optDouble("bar_close");
+            final boolean volumeVerified=x.turnMetrics.optBoolean("volume_unit_verified");
+            // Only the latest current decision is shown; all raw events remain accessible in history.
+            handler.post(()->{if(!closed&&session(now()))listener.turn(id,q.symbol,q.member.name,angle,bar,q.lots,volumeVerified,cut,barPrice,a.direction,2);});
         }
         if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}
         long mt=m.lastKey(),confirmed=mt+300;x.confirmed=confirmed;
@@ -651,6 +665,7 @@ final class ScoutPatrol implements AutoCloseable {
         db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_update BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT,'immutable event'); END");
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_keys(key TEXT PRIMARY KEY,event_id INTEGER NOT NULL REFERENCES events(id))");
+        db.execSQL("CREATE TABLE IF NOT EXISTS direction_eval(event_id INTEGER PRIMARY KEY REFERENCES events(id),symbol TEXT NOT NULL,detected_at INTEGER NOT NULL,evaluated_at INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('LONG','SHORT','CONFLICT','PENDING')),payload TEXT NOT NULL,UNIQUE(symbol,detected_at))");
         db.execSQL("CREATE TABLE IF NOT EXISTS attack_journal(id INTEGER PRIMARY KEY,symbol TEXT NOT NULL,event_ts INTEGER NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS patrol_audit(id INTEGER PRIMARY KEY,started_ts INTEGER NOT NULL,finished_ts INTEGER NOT NULL,payload TEXT NOT NULL)");
         return db;
@@ -658,13 +673,19 @@ final class ScoutPatrol implements AutoCloseable {
     }
     private synchronized long storeTurn(Check x)throws Exception{
         if(x.turnOriginal==null||x.turnTime<=0)return -1;
-        String key=x.quote.symbol+":STOCK_TURN:"+x.turnTime;
+        String key=TurnIntegrity.key(x.quote.symbol,x.turnTime);
         try(SQLiteDatabase db=history()){
             db.beginTransaction();try{
                 try(Cursor c=db.rawQuery("SELECT event_id FROM patrol_keys WHERE key=?",new String[]{key})){if(c.moveToFirst())return -1;}
                 ContentValues v=new ContentValues();v.put("kind","TURN");v.put("symbol",x.quote.symbol);v.put("event_ts",x.cut);v.put("created_ts",now());v.put("payload",x.turnOriginal.toString());long id=db.insertOrThrow("events",null,v);
                 ContentValues k=new ContentValues();k.put("key",key);k.put("event_id",id);db.insertOrThrow("patrol_keys",null,k);db.setTransactionSuccessful();return id;
             }finally{db.endTransaction();}
+        }
+    }
+    private void saveDirectionEval(long eventId,String symbol,long detected,long evaluated,JSONObject eval)throws Exception{
+        try(SQLiteDatabase db=history()){
+            ContentValues v=new ContentValues();v.put("event_id",eventId);v.put("symbol",symbol);v.put("detected_at",detected);v.put("evaluated_at",evaluated);v.put("state",eval.getString("state"));v.put("payload",eval.toString());
+            db.insertOrThrow("direction_eval",null,v);
         }
     }
     private void round()throws Exception{
@@ -695,7 +716,8 @@ final class ScoutPatrol implements AutoCloseable {
             JSONObject a=new JSONObject().put("symbol",x.quote.symbol).put("lots",x.quote.lots).put("reason",x.reason).put("dom_watch",x.dom);
             if(x.metrics!=null)a.put("metrics",x.metrics);
             if(x.turnMetrics!=null){a.put("turn",x.turnMetrics);a.put("turn_saved",x.turnSaved);}
-            if(x.turnSaved)promote(x.quote,true,x.dom,x.turnMetrics);
+            if(x.turnEval!=null)a.put("direction_eval",x.turnEval);
+            if(x.turnSaved)promote(x.quote,true,x.dom,x.turnEval);
             audit.put(a);
         }
         for(Quote q:domQuotes)promote(q,false,ScoutRules.domLevel(q.bid,q.ask),null);
