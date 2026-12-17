@@ -191,6 +191,7 @@ public final class HistoryActivity extends Activity {
         status=label("本機資料庫｜量暫按股÷1000",12);status.setMinHeight(dp(37));status.setMaxLines(3);root.addView(status,new LinearLayout.LayoutParams(-1,-2));setContentView(root);
         try{db=ScoutPatrol.openHistory(this);refresh(getIntent().getLongExtra("event_id",-1));
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
+        if(state==null)offerMtk(getIntent().getStringExtra("mtk_handoff_symbol"));
     }
     @Override protected void onNewIntent(Intent i){
         super.onNewIntent(i);setIntent(i);
@@ -428,7 +429,36 @@ public final class HistoryActivity extends Activity {
             }
             if(out.length()==0)out.append("本機尚無已保存巡邏紀錄。若曾卸載或清除App資料，舊紀錄可能已遺失。盤後仍可輸入股票代號查今日行情。");
         }catch(Exception e){out.append("尚無巡邏紀錄：").append(e.getMessage());}
-        TextView t=label(out.toString(),14);t.setPadding(dp(12),dp(8),dp(12),dp(8));t.setTextColor(0xffeeeeee);t.setBackgroundColor(0xff171717);ScrollView scroll=new ScrollView(this);scroll.addView(t);new android.app.AlertDialog.Builder(this).setTitle("最近3輪｜逐檔判定").setView(scroll).setPositiveButton("關閉",null).show();
+        final String report=out.toString();
+        TextView t=label(report,14);t.setPadding(dp(12),dp(8),dp(12),dp(8));t.setTextColor(0xffeeeeee);t.setBackgroundColor(0xff171717);t.setTextIsSelectable(true);ScrollView scroll=new ScrollView(this);scroll.addView(t);
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this).setTitle("最近3輪｜逐檔判定").setView(scroll).setNeutralButton("複製全部",null).setPositiveButton("關閉",null).create();
+        dialog.show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->copyText("當沖偵察機｜最近3輪巡邏",report,"已複製最近3輪完整紀錄"));
+    }
+    private boolean copyText(String label,String value,String notice){
+        try{
+            android.content.ClipboardManager cb=(android.content.ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+            if(cb==null)throw new IllegalStateException("clipboard unavailable");
+            cb.setPrimaryClip(ClipData.newPlainText(label,value));
+            Toast.makeText(this,notice,Toast.LENGTH_SHORT).show();return true;
+        }catch(Exception ex){Toast.makeText(this,"複製失敗",Toast.LENGTH_SHORT).show();return false;}
+    }
+    // Foreground activity owns clipboard handoff. No undocumented stock intent or order automation.
+    private void offerMtk(String requested){
+        if(requested==null||!requested.matches("[0-9]{4,6}\\.(TW|TWO)"))return;
+        final String code=requested.split("\\.",2)[0];
+        new android.app.AlertDialog.Builder(this).setTitle("三竹個股交接｜"+code)
+            .setMessage("目前未驗證三竹個股直達協定。複製純股票代號後可開啟三竹，在個股搜尋欄貼上；請自行核對股票與下單。")
+            .setNeutralButton("只複製代號",(d,w)->copyText("股票代號",code,"已複製 "+code))
+            .setNegativeButton("取消",null)
+            .setPositiveButton("複製並開啟",(d,w)->{
+                if(!copyText("股票代號",code,"已複製 "+code+"，請在三竹貼上搜尋"))return;
+                try{
+                    Intent launch=getPackageManager().getLaunchIntentForPackage("com.mtk");
+                    if(launch==null){Toast.makeText(this,"未找到三竹股市；代號已複製",Toast.LENGTH_LONG).show();return;}
+                    startActivity(launch);
+                }catch(Exception ex){Toast.makeText(this,"三竹開啟失敗；代號已複製",Toast.LENGTH_LONG).show();}
+            }).show();
     }
     private static String csv(String s){return "\""+s.replace("\"","\"\"")+"\"";}
     private void export(){

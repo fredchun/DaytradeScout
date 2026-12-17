@@ -19,7 +19,7 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,listTitle,emptyView,yahooButton,chartButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
+    private TextView clock,mini,badgeView,listTitle,emptyView,yahooButton,chartButton,mtkButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
     private static final class Turn {
         final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
         Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction,int researchDirection){
@@ -102,7 +102,8 @@ final class FloatingWindow {
         footer.addView(yahooButton,new LinearLayout.LayoutParams(0,dp(44),1));
         // Historical review is independent of live patrol and confirmed turn selection.
         TextView reviewButton=control("盤後複盤",this::launchAllHistory);reviewButton.setTextSize(17);
-        footer.addView(reviewButton,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(footer);
+        footer.addView(reviewButton,new LinearLayout.LayoutParams(0,dp(44),1));
+        mtkButton=control("三竹",this::launchMtk);mtkButton.setTextSize(17);footer.addView(mtkButton,new LinearLayout.LayoutParams(0,dp(44),1));body.addView(footer);
         options=new LinearLayout(context);options.setOrientation(LinearLayout.VERTICAL);options.setVisibility(View.GONE);
         options.addView(control("成交量來源切換",this::toggleVolumeSource),new LinearLayout.LayoutParams(-1,dp(36)));
         options.addView(control("透明度",this::cycleOpacity),new LinearLayout.LayoutParams(-1,dp(36)));
@@ -254,7 +255,7 @@ final class FloatingWindow {
         int height=Math.min(dp(56)*Math.max(1,recentTurns.size()),Math.min(dp(336),Math.max(dp(112),screenH-dp(205))));
         turnList.getLayoutParams().height=height;turnList.requestLayout();
         boolean allowed=selectedTurn!=null&&confirmedId==selectedTurn.id;
-        chartButton.setEnabled(allowed);yahooButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);yahooButton.setAlpha(allowed?1f:.4f);
+        chartButton.setEnabled(allowed);yahooButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);yahooButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
         if(anchor>=0&&explicitSelection){for(int k=0;k<recentTurns.size();k++)if(recentTurns.get(k).id==anchor){turnList.setSelectionFromTop(k,offset);break;}}
         else if(!explicitSelection)turnList.setSelection(0);
     }
@@ -303,11 +304,12 @@ final class FloatingWindow {
     private void toggleVolumeSource(){String next="PChome".equals(ScoutPatrol.selectedSource(context))?"Yahoo":"PChome";ScoutPatrol.setSelectedSource(context,next);Toast.makeText(context,"下輪採用 "+next+" 成交量，不混用來源",Toast.LENGTH_SHORT).show();}
     private void cycleOpacity(){opacity=opacity==208?160:opacity==160?240:208;background();}
     private void launchMtk(){
+        if(selectedTurn==null||confirmedId!=selectedTurn.id)return;
         try{
-            Intent i=context.getPackageManager().getLaunchIntentForPackage("com.mtk");
-            if(i==null){Toast.makeText(context,"未找到三竹 App",Toast.LENGTH_SHORT).show();return;}
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);context.startActivity(i);
-        }catch(Exception e){Toast.makeText(context,"無法開啟三竹",Toast.LENGTH_SHORT).show();}
+            Intent i=new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            i.putExtra("event_id",selectedTurn.id);i.putExtra("mtk_handoff_symbol",selectedTurn.code);
+            context.startActivity(i);setCollapsed(true);
+        }catch(Exception e){Toast.makeText(context,"無法開啟三竹交接",Toast.LENGTH_SHORT).show();}
     }
     private void launchAllHistory(){
         try{context.startActivity(new Intent(context,HistoryActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));setCollapsed(true);}catch(Exception e){Toast.makeText(context,"無法開啟歷史",Toast.LENGTH_SHORT).show();}
