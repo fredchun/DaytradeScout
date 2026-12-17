@@ -105,8 +105,8 @@ final class ScoutPatrol implements AutoCloseable {
             if(dom==0&&(!turn||(!warm&&imbalance<AttackRules.IMBALANCE)))return;
             AttackState a=new AttackState(q,b==null?Double.NaN:b.baseline);
             JSONObject r=turnMetrics==null?null:turnMetrics.optJSONObject("direction_research");
-            if(r!=null&&!TurnIntegrity.CONFLICT.equals(turnMetrics.optString("state"))){long ts=r.optLong("feature_end_ts");int pv=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote");double signed=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):0;
-                if(ts>0&&now()-ts<=120&&pv!=0&&mid!=-pv&&signed*pv> -AttackRules.IMBALANCE){a.contextDir=pv;a.structureTs=ts;a.preliminary=pv;a.preliminaryTs=ts;a.confidence=1;}}
+            if(r!=null&&!TurnIntegrity.CONFLICT.equals(turnMetrics.optString("state"))){long ts=r.optLong("feature_end_ts");int pv=r.optInt("pivot_direction"),mid=r.optInt("bb_mid_vote");double signed=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):0;
+                if(ts>0&&now()-ts<=120&&pv!=0&&room(q,pv)>=2&&signed*pv> -AttackRules.IMBALANCE){a.contextDir=pv;a.structureTs=ts;a.preliminary=pv;a.preliminaryTs=ts;a.confidence=1;}}
             a.reason=a.preliminary!=0?"初判｜等待五檔複查":"等待首次有效取樣";
             JSONObject p=new JSONObject().put("reason",dom>0?"DOM_WATCH":"TURN_WARM").put("quote_ts",q.observed).put("price",q.price).put("sector",sectors.sector(q.symbol));
             if(b!=null)finite(p,"relative_heat",b.heat);
@@ -180,6 +180,7 @@ final class ScoutPatrol implements AutoCloseable {
         int p=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote"),mv=r.optInt("market_vote"),rs=r.optInt("rs_vote");
         boolean marketKnown=r.has("market_vote");
         int pivot=r.optInt("pivot_direction");
+        if(pivot!=0&&room(q,pivot)<2)pivot=0;
         int dir=r.optBoolean("bb_ready")&&pivot!=0&&(p==0||p==pivot)&&(!marketKnown||mv!=-pivot||rs==pivot)?pivot:0;
         String why=!r.optBoolean("bb_ready")?"BB待核":p==0?"價格結構方向未定":mid!=p?"布林中軌與價格未同向":marketKnown&&mv==-p&&rs!=p?"大盤反向且RS未支持":"個股結構同向";
         JSONObject frozen=HistoryActivity.payload(sb,mb,stock,market,d,"ATTACK 完成K線與共用大盤").put("baseline",q.ref);
@@ -647,7 +648,9 @@ final class ScoutPatrol implements AutoCloseable {
             long evaluated=now();
             double imbalance=q.bid!=null&&q.ask!=null&&q.bid>=0&&q.ask>=0&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):Double.NaN;
             boolean bookFresh=Double.isFinite(imbalance)&&q.observed<=evaluated&&q.received<=evaluated&&evaluated-q.observed<=(q.exactSeconds?30:75)&&evaluated-q.received<=35;
-            TurnIntegrity.Assessment a=TurnIntegrity.assess(r.optInt("pivot_direction"),r.optDouble("price_move3_atr",Double.NaN),r.optDouble("price_move5_atr",Double.NaN),imbalance,bookFresh);
+            int pivotDirection=r.optInt("pivot_direction");
+            if(pivotDirection!=0&&room(q,pivotDirection)<2)pivotDirection=0;
+            TurnIntegrity.Assessment a=TurnIntegrity.assess(pivotDirection,r.optDouble("price_move3_atr",Double.NaN),r.optDouble("price_move5_atr",Double.NaN),imbalance,bookFresh);
             JSONObject ev=new JSONObject().put("state",a.state).put("preliminary_direction",a.preliminary).put("direction",a.direction).put("reason",a.reason).put("bar_time",x.turnTime).put("feature_end_ts",last+60).put("detected_at",cut).put("evaluated_at",evaluated).put("source_time",q.observed).put("reference_price",q.price).put("reference_price_type","observed_quote_not_fill").put("book_fresh",bookFresh).put("evidence_ids",evidenceIds).put("direction_research",r).put("rule_version","TURN-R4");
             finite(ev,"snapshot_imbalance",imbalance);
             ev.put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
