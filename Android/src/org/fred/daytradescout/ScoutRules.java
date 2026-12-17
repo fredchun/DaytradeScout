@@ -13,9 +13,29 @@ package org.fred.daytradescout;
  * 拐角負責偵察，結構決定方向，歷史驗證成敗。
  * 架構固定、數據驗證、策略演進。初始權重與門檻不是已驗證最佳參數，
  * 必須累積成功與失敗樣本後才可調整；不得因單一案例任意提高門檻或覆寫歷史。
- * 現階段 SHADOW_ONLY：不更改原警報條件、資料引擎、SQLite、簽章，不自動下單。
+ * R7：TURN只記錄，ATTACK經新成交與價格結構核驗才提示；五檔不投方向票。不覆寫R6歷史、不自動下單。
  */
 final class ScoutRules {
+    static final String VERSION="MSOV-R7-direction-audit";
+    static final int[] VERIFY_MINUTES={3,5,10,15,20,30};
+    static long verifyEnd(long observed,int minutes){return ((observed+minutes*60L+59)/60)*60;}
+    static int priceDirection(double before,double after){return !Double.isFinite(before)||!Double.isFinite(after)?0:after>before+1e-8?1:after<before-1e-8?-1:0;}
+    static double earlyScale(double sum,int n,double tick){return n>=2&&Double.isFinite(sum)&&sum>=0&&Double.isFinite(tick)&&tick>0?Math.max(tick,sum/n):Double.NaN;}
+    // Actual price movement and new trades only. No static book direction vote.
+    static int attackDirection(double a,double b,double c,long va,long vb,long vc,int structure,int threshold,long total,double roomUp,double roomDown){
+        int d=priceDirection(a,b);
+        if(d==0||priceDirection(b,c)!=d||va<0||vb<=va||vc<=vb||structure!=d||threshold<=0||total<threshold)return 0;
+        double room=d>0?roomUp:roomDown;return Double.isFinite(room)&&room>=2?d:0;
+    }
+    static String bookPattern(long bid,long ask,int priceDir,boolean increasedVolume){
+        if(!increasedVolume)return "成交待核";
+        if(priceDir==0)return "成交增加價格停滯";
+        if(bid>ask&&priceDir<0)return "買多價跌";
+        if(ask>bid&&priceDir>0)return "賣多價漲";
+        return "成交價格移動";
+    }
+    static boolean activeFresh(long now,long last){return last>0&&now>=last&&now-last<=45;}
+
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
     // Analysis context and alert freshness are deliberately separate.
     // A completed 5m bar is normal for the next five minutes; allow 120s delivery grace.

@@ -31,6 +31,8 @@ final class FloatingWindow {
     private String patrolSummary,patrolMarket,patrolStatus;
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
+    private java.util.Set<Long> activeIds=new java.util.HashSet<>();
+    void setActive(java.util.Set<Long> ids){activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
     private ImageView idleIcon;
     private WindowManager.LayoutParams params;
@@ -196,12 +198,12 @@ final class FloatingWindow {
         }catch(Exception ignored){}
         java.io.File file=context.getDatabasePath("history_lab.sqlite3");if(!file.isFile())return;
         try(android.database.sqlite.SQLiteDatabase db=android.database.sqlite.SQLiteDatabase.openDatabase(file.getPath(),null,android.database.sqlite.SQLiteDatabase.OPEN_READONLY);
-            android.database.Cursor c=db.rawQuery("SELECT id,symbol,event_ts,payload FROM events WHERE kind='TURN' AND event_ts>=? AND event_ts<?",new String[]{Long.toString(start),Long.toString(start+86400)})){
+            android.database.Cursor c=db.rawQuery("SELECT id,symbol,event_ts,payload FROM events WHERE kind='ATTACK' AND event_ts>=? AND event_ts<?",new String[]{Long.toString(start),Long.toString(start+86400)})){
             while(c.moveToNext()){
                 try{
                     String code=c.getString(1);org.json.JSONObject payload=new org.json.JSONObject(c.getString(3));org.json.JSONObject m=payload.optJSONObject("metrics");if(m==null)continue;
                     double angle=m.optDouble("stock_angle",Double.NaN);long confirmed=m.optLong("confirmed_ts",c.getLong(2));
-                    if(!Double.isFinite(angle)||confirmed<start||confirmed>=start+86400)continue;
+                    if(confirmed<start||confirmed>=start+86400)continue;
                     String name=m.optString("stock_name",names.getOrDefault(code.split("\\.",2)[0],""));
                     long observed=c.getLong(2),latest=Long.MIN_VALUE;double referencePrice=Double.NaN;
                     org.json.JSONArray stock=payload.optJSONArray("stock");
@@ -210,6 +212,7 @@ final class FloatingWindow {
                         long t=bar.optLong("t",0);double price=bar.optDouble("c",Double.NaN);
                         if(t>0&&t+60<=observed&&t>latest&&Double.isFinite(price)&&price>0){latest=t;referencePrice=price;}
                     }
+                    double frozen=m.optDouble("reference_price",Double.NaN);if(Double.isFinite(frozen)&&frozen>0)referencePrice=frozen;
                     int direction=m.optInt("direction",0);if(direction==0)direction=payload.optInt("direction",0);
                     org.json.JSONObject research=m.optJSONObject("direction_research");
                     recentTurns.add(new Turn(c.getLong(0),code,name,angle,confirmed,m.optLong("quote_lots"),m.optBoolean("volume_unit_verified"),observed,referencePrice,direction,research==null?2:research.optInt("research_direction",0)));
@@ -245,7 +248,7 @@ final class FloatingWindow {
             View v=turnList.getChildAt(0);Object tag=v.getTag();if(tag instanceof Long)anchor=(Long)tag;offset=v.getTop();
         }
         turnAdapter.notifyDataSetChanged();
-        listTitle.setText("拐點 "+recentTurns.size()+"筆");
+        listTitle.setText("有效攻擊 "+activeIds.size()+"｜今日 "+recentTurns.size()+"筆");
         emptyView.setVisibility(recentTurns.isEmpty()?View.VISIBLE:View.GONE);
         turnList.setVisibility(recentTurns.isEmpty()?View.GONE:View.VISIBLE);
         int screenH=context.getResources().getDisplayMetrics().heightPixels;
@@ -275,9 +278,10 @@ final class FloatingWindow {
             TextView volume=text(t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-            TextView direction=text(t.direction==1?"預估偏多 ↑":t.direction==-1?"預估偏空 ↓":"方向待核",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
-            if(t.researchDirection!=2){direction.setText(t.direction==1?"原偏多 ↑":t.direction==-1?"原偏空 ↓":"原方向待核");TextView rd=text(t.researchDirection==1?"研偏多 ↑":t.researchDirection==-1?"研偏空 ↓":"研究待核",12,t.researchDirection==1?0xffef5252:t.researchDirection==-1?0xff36a66c:gold);rd.setGravity(Gravity.RIGHT);rd.setSingleLine(true);prediction.addView(rd);}
-            TextView angle=text(String.format(Locale.TAIWAN,"%+.1f°",t.angle),16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
+            boolean live=activeIds.contains(t.id)&&ScoutStatus.regularHours(System.currentTimeMillis());
+            TextView direction=text((live?"":"歷史 ")+(t.direction==1?"核驗偏多 ↑":t.direction==-1?"核驗偏空 ↓":"方向待核"),12,live?(t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold):0xffaa9b84);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
+            // Legacy and auxiliary directions are historical, never an active signal.
+            TextView angle=text(Double.isFinite(t.angle)?String.format(Locale.TAIWAN,"%+.1f°",t.angle):"盤口",16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
             row.addView(prediction,new LinearLayout.LayoutParams(dp(81),-2));
             int n=counts.getOrDefault(t.code,1);TextView repeated=text(n+"次",13,n>1?0xffff886e:0xffaa9b84);repeated.setGravity(Gravity.CENTER);row.addView(repeated,new LinearLayout.LayoutParams(dp(42),-1));
             return row;
@@ -293,8 +297,9 @@ final class FloatingWindow {
     }
     private void refreshStatus(){
         current=ScoutStatus.resolve(System.currentTimeMillis(),latestSnapshot);
-        badgeView.setVisibility(View.GONE);
-        idleIcon.setAlpha(0.78f);
+        int active=ScoutStatus.regularHours(System.currentTimeMillis())?activeIds.size():0;
+        badgeView.setVisibility(active>0?View.VISIBLE:View.GONE);if(active>0){badgeView.setText(active>99?"99+":Integer.toString(active));badgeView.setBackgroundColor(0xffb62b35);}
+        idleIcon.setAlpha(active>0?1f:0.78f);
         idleFrame.setContentDescription("展開當沖偵察機");
         background();
     }

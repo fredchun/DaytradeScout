@@ -26,6 +26,21 @@ public class ScoutRulesTest {
   c(ScoutRules.researchDirection(40,60,1,-1,true)==0);
   c(ScoutRules.researchDirection(50,70,-1,1,true)==0);
   c(ScoutRules.researchDirection(30,80,1,1,true)==0);
-  System.out.println("Scout threshold and MSO-V tests passed");
+  c(ScoutRules.stockTurn(-2,-.5,1)>30);c(ScoutRules.priceDirection(100,99.5)==-1);
+  c(ScoutRules.stockTurn(2,.5,1)<-30);c(ScoutRules.priceDirection(100,100.5)==1);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1700,1800,-1,1000,1800,5,5)==-1);
+  c(ScoutRules.attackDirection(100,100.5,101,1600,1700,1800,1,1000,1800,5,5)==1);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1700,1800,1,1000,1800,5,5)==0);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1600,1800,-1,1000,1800,5,5)==0);
+  c(ScoutRules.attackDirection(100,100,100,1600,1700,1800,1,1000,1800,5,5)==0);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1700,1800,-1,3000,1800,5,5)==0);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1700,1800,-1,1000,1800,1,19)==-1);
+  c(ScoutRules.attackDirection(100,99.5,99,1600,1700,1800,-1,1000,1800,19,1)==0);
+  c(ScoutRules.bookPattern(1600,400,-1,true).equals("買多價跌"));
+  c(ScoutRules.bookPattern(400,1600,1,true).equals("賣多價漲"));
+  c(ScoutRules.bookPattern(1600,400,0,true).equals("成交增加價格停滯"));
+  c(ScoutRules.earlyScale(.2,2,.1)==.1);c(Double.isNaN(ScoutRules.earlyScale(.1,1,.1)));
+  c(ScoutRules.verifyEnd(135,5)==480);c(ScoutRules.activeFresh(145,100));c(!ScoutRules.activeFresh(146,100));
+  System.out.println("Scout threshold, MSO-V and R7 direction tests passed");
  }
 }

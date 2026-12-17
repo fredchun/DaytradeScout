@@ -57,7 +57,7 @@ public final class HistoryActivity extends Activity {
     private static JSONObject bar(long t,double o,double h,double l,double c,double v)throws JSONException{return new JSONObject().put("t",t).put("o",o).put("h",h).put("l",l).put("c",c).put("v",v);}
     static JSONArray bands(JSONArray bars)throws JSONException{
         ArrayList<Double> w=new ArrayList<>();JSONArray out=new JSONArray();
-        for(JSONObject b:rows(bars)){JSONObject x=new JSONObject(b.toString());w.add(num(x,"c"));if(w.size()>20)w.remove(0);
+        long prior=Long.MIN_VALUE;for(JSONObject b:rows(bars)){JSONObject x=new JSONObject(b.toString());long ts=time(x);if(prior!=Long.MIN_VALUE&&ts-prior!=60)w.clear();prior=ts;w.add(num(x,"c"));if(w.size()>20)w.remove(0);
             if(w.size()==20){double sum=0;for(double v:w)sum+=v;double m=sum/20,s=0;for(double v:w)s+=(v-m)*(v-m);s=Math.sqrt(s/20);x.put("mid",m).put("upper",m+2*s).put("lower",m-2*s);}out.put(x);}
         return out;
     }
@@ -223,7 +223,7 @@ public final class HistoryActivity extends Activity {
         lowerEventId=e.id;final long generation=++lowerGeneration;
         if(lowerTask!=null)lowerTask.cancel(true);
         lowerBars=arr(e.external,"stock");lowerLabel=lowerBars.length()>0?"已存1分K":"讀取1分K…";
-        if(e.kind.equals("TURN"))updateInfo();
+        if(directionalEvent(e))updateInfo();
         chart.invalidate();
         if(e.kind.equals("DEMO")||e.kind.equals("REPLAY")){lowerLabel=e.kind.equals("DEMO")?"模擬1分K":"回放1分K";return;}
         final String sym=e.symbol,d=day(e.cut),source=ScoutPatrol.selectedSource(this);
@@ -242,7 +242,7 @@ public final class HistoryActivity extends Activity {
                 }catch(Exception ex){result=null;error=ex.getMessage();}
             }
             if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
-            if(result==null){
+            if(result==null&&!(d.equals(day(t))&&z.getDayOfWeek().getValue()<=5&&minute>=540&&minute<810)){
                 try{
                     Feed feed=fetch(sym,"1m");
                     result=slice(bands(feed.bars),d,feed.received,60);
@@ -256,17 +256,20 @@ public final class HistoryActivity extends Activity {
                 if(isDestroyed()||isFinishing()||generation!=lowerGeneration||event==null||event.id!=e.id)return;
                 if(data!=null){lowerBars=data;lowerLabel=title;}
                 else lowerLabel=lowerBars.length()>0?"已存1分K｜更新失敗":"1分K待核："+(fail==null?"來源暫無資料":fail);
-                if(event.kind.equals("TURN"))updateInfo();
+                if(directionalEvent(event))updateInfo();
                 chart.invalidate();
             });
         });
     }
     // Direction is a hypothesis frozen at detection, never inferred from later comparison bars.
+    private static boolean directionalEvent(Event e){return e.kind.equals("TURN")||e.kind.equals("ATTACK");}
     private static String frozenTurnForecast(Event e){
         JSONObject m=e.original.optJSONObject("metrics");
         int direction=m==null?0:m.optInt("direction",0);
         if(direction==0)direction=e.original.optInt("direction",0);
-        return direction==1?"預估偏多（待驗）":direction==-1?"預估偏空（待驗）":"方向未判定";
+        if(e.kind.equals("ATTACK"))return direction==1?"核驗偏多":direction==-1?"核驗偏空":"方向待核";
+        if(ScoutRules.VERSION.equals(e.original.optString("rule_version")))return "拐點觀察｜未確認方向";
+        return direction==1?"R6舊預估偏多（待驗）":direction==-1?"R6舊預估偏空（待驗）":"方向未判定";
     }
     // Price evidence uses completed frozen candles, not a simulated fill or a later quote.
     private static JSONObject research(Event e){
@@ -285,24 +288,25 @@ public final class HistoryActivity extends Activity {
         for(String[] f:fields)t.append(f[0]).append("：").append(researchNumber(r,f[1])).append('\n');
         t.append("布林：").append(r.optString("bb_state")).append("\n\n固定時間驗證（首個達標完整1分收盤；非成交報酬）\n");
         JSONObject base=null;for(JSONObject b:rows(arr(event.original,"stock")))if(time(b)+60<=event.cut&&(base==null||time(b)>time(base)))base=b;
-        double p=base==null?Double.NaN:num(base,"c");
+        double p=eventReference(event,base);
         JSONArray verify=lowerEventId==event.id?lowerBars:arr(event.external,"stock");
-        for(int n:new int[]{5,10,20}){
-            long target=((event.cut+n*60+59)/60)*60;JSONObject hit=null;
+        for(int n:ScoutRules.VERIFY_MINUTES){
+            long target=ScoutRules.verifyEnd(event.cut,n);JSONObject hit=null;
             for(JSONObject b:rows(verify))if(time(b)+60==target&&target<=now()&&day(time(b)).equals(day(event.cut)))hit=b;
             t.append(n).append("分 ");
             if(hit==null||!Double.isFinite(p)||p<=0)t.append("待核");
-            else{double change=(num(hit,"c")/p-1)*100;int old=r.optInt("legacy_direction"),next=r.optInt("research_direction");t.append(String.format(Locale.TAIWAN,"原始 %+.2f%%｜研究 ",old*change));t.append(next==0?"待核":String.format(Locale.TAIWAN,"%+.2f%%",next*change));}
+            else{double change=(num(hit,"c")/p-1)*100;int old=event.kind.equals("ATTACK")?event.original.optInt("direction"):r.optInt("legacy_direction"),next=r.optInt("research_direction");t.append(String.format(Locale.TAIWAN,"原始 %+.2f%%｜研究 ",old*change));t.append(next==0?"待核":String.format(Locale.TAIWAN,"%+.2f%%",next*change));}
             t.append('\n');
         }
         t.append("\n研究方向與原警報並行保存，不覆寫歷史，不自動下單。");
         TextView body=label(t.toString(),14);body.setPadding(dp(12),dp(8),dp(12),dp(8));body.setBackgroundColor(0xff171717);ScrollView scroll=new ScrollView(this);scroll.addView(body);new android.app.AlertDialog.Builder(this).setTitle("MSO-V 方向研究").setView(scroll).setPositiveButton("關閉",null).show();
     }
+    private static double eventReference(Event e,JSONObject base){JSONObject m=e.original.optJSONObject("metrics");double p=m==null?Double.NaN:m.optDouble("reference_price",Double.NaN);return Double.isFinite(p)&&p>0?p:base==null?Double.NaN:num(base,"c");}
     private String turnPriceEvidence(Event e){
         JSONObject base=null;
         for(JSONObject b:rows(arr(e.original,"stock")))if(time(b)+60<=e.cut&&Double.isFinite(num(b,"c"))&&num(b,"c")>0&&(base==null||time(b)>time(base)))base=b;
         if(base==null)return "\n預估基準價待核";
-        double p=num(base,"c");
+        double p=eventReference(e,base);
         String out="\n"+dt(e.cut).format(HMS)+" 基準 "+price(p)+"｜2張價金 "+String.format(Locale.TAIWAN,"%,.0f",p*2000);
         JSONArray verify=lowerEventId==e.id?lowerBars:arr(e.external,"stock");
         JSONObject m=e.original.optJSONObject("metrics");int dir=m==null?0:m.optInt("direction",0);if(dir==0)dir=e.original.optInt("direction",0);
@@ -333,14 +337,15 @@ public final class HistoryActivity extends Activity {
     }
     private void updateInfo(){
         if(event==null)return;
-        JSONArray original=arr(event.original,"stock");String title=event.kind.equals("DEMO")?"純模擬":event.kind.equals("REPLAY")?"事後回放｜非當時警報":event.kind.startsWith("L")?"Scout "+event.kind+"｜原始警報":event.kind.equals("TURN")?frozenTurnForecast(event):"人工取樣｜非警報";
-        if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(event.kind.equals("TURN")&&metrics!=null){info.setText(title+"｜"+String.format(Locale.TAIWAN,"%+.1f°",metrics.optDouble("stock_angle"))+"\n拐點 "+dt(metrics.optLong("pivot_ts")).format(HMS)+"｜確認 "+dt(metrics.optLong("confirmed_ts")).format(HMS)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
+        JSONArray original=arr(event.original,"stock");String title=event.kind.equals("DEMO")?"純模擬":event.kind.equals("REPLAY")?"事後回放｜非當時警報":event.kind.startsWith("L")?"Scout "+event.kind+"｜原始警報":directionalEvent(event)?frozenTurnForecast(event):"人工取樣｜非警報";
+        if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(directionalEvent(event)&&metrics!=null){info.setText(title+"｜"+String.format(Locale.TAIWAN,"%+.1f°",metrics.optDouble("stock_angle"))+"\n拐點 "+dt(metrics.optLong("pivot_ts")).format(HMS)+"｜確認 "+dt(metrics.optLong("confirmed_ts")).format(HMS)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
         HashMap<Long,JSONObject> lookup=new HashMap<>();for(JSONObject b:rows(arr(event.external,"stock")))lookup.put(time(b),b);
         int same=0,diff=0,missing=0,vol=0;double ref=Double.NaN;
         for(JSONObject b:rows(original)){if(time(b)+60>event.cut)continue;ref=num(b,"c");JSONObject c=lookup.get(time(b));if(c==null){missing++;continue;}boolean ok=true;for(String k:new String[]{"o","h","l","c"})if(Math.abs(num(b,k)-num(c,k))>0.0001)ok=false;if(ok)same++;else diff++;if(Double.isFinite(num(b,"v"))&&Double.isFinite(num(c,"v"))&&num(b,"v")!=num(c,"v"))vol++;}
         StringBuilder out=new StringBuilder(title+"｜"+event.source+"\nOHLC 同"+same+" 異"+diff+" 缺"+missing+"｜量差"+vol+"\n");
-        for(int n:new int[]{5,10,20}){JSONObject b=lookup.get(((event.cut+n*60)/60)*60-60);out.append(n).append("分 ").append(b!=null&&Double.isFinite(ref)?String.format(Locale.TAIWAN,"%+.2f%%",(num(b,"c")/ref-1)*100):"待").append("  ");}
-        if(event.kind.equals("TURN"))out.append(turnPriceEvidence(event)).append(researchLine(event));
+        JSONObject em=event.original.optJSONObject("metrics");if(em!=null&&em.optDouble("reference_price",0)>0)ref=em.optDouble("reference_price");
+        for(int n:ScoutRules.VERIFY_MINUTES){long end=ScoutRules.verifyEnd(event.cut,n);JSONObject b=lookup.get(end-60);out.append(n).append("分 ").append(b!=null&&end<=now()&&day(time(b)).equals(day(event.cut))&&Double.isFinite(ref)&&ref>0?String.format(Locale.TAIWAN,"%+.2f%%",(num(b,"c")/ref-1)*100):"待").append("  ");}
+        if(directionalEvent(event))out.append(turnPriceEvidence(event)).append(researchLine(event));
         info.setText(out);
     }
     private void run(Work task){
@@ -402,8 +407,8 @@ public final class HistoryActivity extends Activity {
         final long id=event.id;final String d=day(event.cut),sym=event.symbol;
         if(LocalDate.parse(d).isBefore(dt(now()).toLocalDate().minusDays(7))){message("超出近期查詢範圍，保留已存資料");return;}
         run(()->{String ix=sym.endsWith(".TWO")?"^TWOII":"^TWII";Feed m=d.equals(day(now()))?fetch(ix,"5m"):fetchYahoo(ix,"5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
-            Feed s=fetch(sym,"1m");JSONArray stock=slice(bands(s.bars),d,s.received,60),market=slice(m.bars,d,m.received,300);if(stock.length()==0||market.length()==0)throw new IOException("指定日期資料不足");
-            Result a=new Result();a.id=id;a.source=d.equals(day(now()))?"Yahoo 個股 / MIS 大盤":"Yahoo 歷史";a.external=payload(stock,market,s,m,d,a.source);a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";return a;});
+            ZonedDateTime local=dt(now());int mm=local.getHour()*60+local.getMinute();boolean live=d.equals(day(now()))&&local.getDayOfWeek().getValue()<=5&&mm>=540&&mm<810;Feed s=live?ScoutPatrol.captureLive(this,sym,ScoutPatrol.selectedSource(this)):fetch(sym,"1m");JSONArray stock=slice(bands(s.bars),d,s.received,60),market=slice(m.bars,d,m.received,300);if(stock.length()==0||market.length()==0)throw new IOException("指定日期資料不足");
+            Result a=new Result();a.id=id;a.source=live?"PChome 個股 / MIS 大盤":d.equals(day(now()))?"Yahoo 個股 / MIS 大盤":"Yahoo 歷史";a.external=payload(stock,market,s,m,d,a.source);a.message="同源重查另存｜原始資料不變｜未來K線不混入上圖";return a;});
     }
     private void demo(){
         if(busy||db==null)return;
@@ -423,6 +428,8 @@ public final class HistoryActivity extends Activity {
                 for(JSONObject item:rows(a.optJSONArray("decisions")==null?new JSONArray():a.optJSONArray("decisions"))){
                     out.append(item.optString("symbol")).append("  ").append(item.has("lots")?item.optLong("lots")+"張  ":"").append(item.optString("reason"));
                     JSONObject turn=item.optJSONObject("turn");if(turn!=null)out.append("｜個股拐角 ").append(String.format(Locale.TAIWAN,"%+.1f°",turn.optDouble("stock_angle"))).append(item.optBoolean("turn_saved")?" 已存":" 已記錄");
+                    if(item.has("turns"))out.append("｜完整拐點 ").append(item.optJSONArray("turns"));
+                    if(item.has("metrics"))out.append("｜證據 ").append(item.optJSONObject("metrics"));
                     out.append('\n');
                 }
                 out.append('\n');
