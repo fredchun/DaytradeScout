@@ -262,7 +262,7 @@ final class FloatingWindow {
         if(!showAttack){java.util.HashSet<String> seen=new java.util.HashSet<>();for(Turn t:recentTurns)if(!active.contains(t.code)&&seen.add(t.code))visibleTurns.add(t);}
         if(selectedTurn!=null){Turn match=null;for(Turn t:visibleTurns)if(t.id==selectedTurn.id&&t.id>0){match=t;break;}selectedTurn=match;if(match==null){confirmedId=-1;lastTapId=-1;explicitSelection=false;}}
         turnAdapter.notifyDataSetChanged();
-        listTitle.setText((showAttack?"攻擊":"拐點")+" "+attackRows.size()+"/"+Math.max(0,memberTotal-attackRows.size())+"｜切換");
+        listTitle.setText((showAttack?"攻擊 ":"拐點 ")+(showAttack?attackRows.size():Math.max(0,memberTotal-attackRows.size()))+"｜切換");
         emptyView.setText(showAttack?"尚無攻擊候選":"尚無新拐點");
         emptyView.setVisibility(visibleTurns.isEmpty()?View.VISIBLE:View.GONE);
         turnList.setVisibility(visibleTurns.isEmpty()?View.GONE:View.VISIBLE);
@@ -290,10 +290,10 @@ final class FloatingWindow {
             TextView name=text(t.code.split("\\.",2)[0]+" "+t.name,16,pale);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.addView(name);
             String refPrice=Double.isFinite(t.referencePrice)&&t.referencePrice>0?String.format(Locale.TAIWAN,"%.2f",t.referencePrice):"待核";
             TextView when=text((t.observed>0?dateText(t.observed,"HH:mm:ss"):"時間待核")+"  參 "+refPrice,12,0xffc9baa0);when.setSingleLine(true);detail.addView(when);
-            TextView volume=text(t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
+            TextView volume=text(showAttack&&t.lots==0?"量待核":t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-            TextView direction=text(t.direction==1?"預估偏多 ↑":t.direction==-1?"預估偏空 ↓":"方向待核",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
+            TextView direction=text(t.direction==1?(showAttack?"攻擊偏多 ↑":"預估偏多 ↑"):t.direction==-1?(showAttack?"攻擊偏空 ↓":"預估偏空 ↓"):"方向待核",12,t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
             if(t.researchDirection!=2){direction.setText(t.direction==1?"原偏多 ↑":t.direction==-1?"原偏空 ↓":"原方向待核");TextView rd=text(t.researchDirection==1?"研偏多 ↑":t.researchDirection==-1?"研偏空 ↓":"研究待核",12,t.researchDirection==1?0xffef5252:t.researchDirection==-1?0xff36a66c:gold);rd.setGravity(Gravity.RIGHT);rd.setSingleLine(true);prediction.addView(rd);}
             TextView angle=text(showAttack?(t.id>0?"已核":"待核"):String.format(Locale.TAIWAN,"%+.1f°",t.angle),16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
             row.addView(prediction,new LinearLayout.LayoutParams(dp(81),-2));
