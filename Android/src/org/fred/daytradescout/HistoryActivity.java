@@ -278,12 +278,13 @@ public final class HistoryActivity extends Activity {
     private static String dirText(int d){return d>0?"偏多":d<0?"偏空":"待核";}
     private static String researchLine(Event e){
         JSONObject r=research(e);if(r==null)return "";
-        return "\n研究"+dirText(r.optInt("research_direction"))+" "+r.optInt("score")+"/"+r.optInt("coverage")+"｜BB "+r.optString("bb_state")+"｜長按詳情";
+        return "\n輔助研究"+dirText(r.optInt("research_direction"))+" "+r.optInt("score")+"/"+r.optInt("coverage")+"｜BB "+r.optString("bb_state")+"｜長按詳情";
     }
     private static String researchNumber(JSONObject r,String key){double v=r.optDouble(key,Double.NaN);return Double.isFinite(v)?String.format(Locale.TAIWAN,"%+.3f",v):"待核";}
     private void showDirectionResearch(){
         JSONObject r=research(event);if(r==null){message("此事件尚無新版平行研究資料；原始歷史保持不變");return;}
-        StringBuilder t=new StringBuilder("原預估 "+dirText(r.optInt("legacy_direction"))+"｜平行研究 "+dirText(r.optInt("research_direction"))+"\n"+r.optString("turn_shape")+"｜分數 "+r.optInt("score")+"｜資料覆蓋 "+r.optInt("coverage")+"/100\n");
+        JSONObject fm=event.original.optJSONObject("metrics");String name=fm==null?"":fm.optString("stock_name");boolean newEvent=ScoutRules.VERSION.equals(event.original.optString("rule_version"));
+        StringBuilder t=new StringBuilder(event.symbol+" "+name+"｜"+stamp(event.cut)+"\n"+frozenTurnForecast(event)+"｜"+(newEvent?"輔助研究 ":"平行研究 ")+dirText(r.optInt("research_direction"))+"\n"+r.optString("turn_shape")+"｜分數 "+r.optInt("score")+"｜資料覆蓋 "+r.optInt("coverage")+"/100\n");
         String[][] fields={{"3分價格/ATR","price_move3_atr"},{"5分價格/ATR","price_move5_atr"},{"上軌斜率","bb_upper_slope"},{"中軌斜率","bb_mid_slope"},{"下軌斜率","bb_lower_slope"},{"上軌斜率變化","bb_upper_slope_change"},{"中軌斜率變化","bb_mid_slope_change"},{"下軌斜率變化","bb_lower_slope_change"},{"五檔失衡%（報價時）","dom_imbalance_pct"},{"帶寬%","bb_width_pct"},{"帶寬變化pp","bb_width_change_pp"},{"%B","percent_b"},{"%B變化","percent_b_change"},{"大盤5分pp","market_move5_pp"},{"大盤拐角","market_angle"},{"RS位置pp","rs_level_pp"},{"RS變化pp","delta_rs5_pp"},{"大盤成交額（億）","market_amount_yi"},{"累計成交額（億）","market_cumulative_yi"},{"大盤額比","market_amount_ratio"},{"個股VA5","stock_va5"}};
         for(String[] f:fields)t.append(f[0]).append("：").append(researchNumber(r,f[1])).append('\n');
         t.append("布林：").append(r.optString("bb_state")).append("\n\n固定時間驗證（首個達標完整1分收盤；非成交報酬）\n");
@@ -295,11 +296,11 @@ public final class HistoryActivity extends Activity {
             for(JSONObject b:rows(verify))if(time(b)+60==target&&target<=now()&&day(time(b)).equals(day(event.cut)))hit=b;
             t.append(n).append("分 ");
             if(hit==null||!Double.isFinite(p)||p<=0)t.append("待核");
-            else{double change=(num(hit,"c")/p-1)*100;int old=event.kind.equals("ATTACK")?event.original.optInt("direction"):r.optInt("legacy_direction"),next=r.optInt("research_direction");t.append(String.format(Locale.TAIWAN,"原始 %+.2f%%｜研究 ",old*change));t.append(next==0?"待核":String.format(Locale.TAIWAN,"%+.2f%%",next*change));}
+            else{double change=(num(hit,"c")/p-1)*100;int old=event.kind.equals("ATTACK")?event.original.optInt("direction"):newEvent?0:r.optInt("legacy_direction"),next=r.optInt("research_direction");t.append(old==0?"原始 待核｜研究 ":String.format(Locale.TAIWAN,"原始 %+.2f%%｜研究 ",old*change));t.append(next==0?"待核":String.format(Locale.TAIWAN,"%+.2f%%",next*change));}
             t.append('\n');
         }
-        t.append("\n研究方向與原警報並行保存，不覆寫歷史，不自動下單。");
-        TextView body=label(t.toString(),14);body.setPadding(dp(12),dp(8),dp(12),dp(8));body.setBackgroundColor(0xff171717);ScrollView scroll=new ScrollView(this);scroll.addView(body);new android.app.AlertDialog.Builder(this).setTitle("MSO-V 方向研究").setView(scroll).setPositiveButton("關閉",null).show();
+        t.append("\n原始凍結證據：\n").append(fm==null?"待核":fm.toString());
+        TextView body=label(t.toString(),14);body.setPadding(dp(12),dp(8),dp(12),dp(8));body.setBackgroundColor(0xff171717);ScrollView scroll=new ScrollView(this);scroll.addView(body);body.setTextIsSelectable(true);new android.app.AlertDialog.Builder(this).setTitle("MSO-V 方向研究").setView(scroll).setNeutralButton("複製證據",(dialog,which)->copyText("MSO-V",t.toString(),"已複製完整證據")).setPositiveButton("關閉",null).show();
     }
     private static double eventReference(Event e,JSONObject base){JSONObject m=e.original.optJSONObject("metrics");double p=m==null?Double.NaN:m.optDouble("reference_price",Double.NaN);return Double.isFinite(p)&&p>0?p:base==null?Double.NaN:num(base,"c");}
     private String turnPriceEvidence(Event e){
@@ -384,12 +385,11 @@ public final class HistoryActivity extends Activity {
     private void capture(){
         String sym=input();if(sym==null)return;
         final String source=ScoutPatrol.selectedSource(this);
-        run(()->{Feed s=ScoutPatrol.captureLive(this,sym,source),m=null;String error="";long cut=now();String d=day(cut);
+        run(()->{Feed m=null;String error="";try{m=fetch(sym.endsWith(".TWO")?"^TWOII":"^TWII","5m");}catch(Exception ex){error=ex.getMessage();}Feed s=ScoutPatrol.captureLive(this,sym,source);long cut=now();String d=day(cut);
             JSONArray stock=slice(bands(s.bars),d,s.received,60);
             if(stock.length()==0)throw new IOException("今日尚無完整1分K");
             long age=cut-time(stock.getJSONObject(stock.length()-1))-60;
             if(age<0||age>120)throw new IOException("即時取樣過期 "+age+" 秒，未保存為新事件");
-            try{m=fetch(sym.endsWith(".TWO")?"^TWOII":"^TWII","5m");}catch(Exception ex){error=ex.getMessage();}
             JSONArray market=m==null?new JSONArray():slice(m.bars,d,Math.min(m.received,cut),300);
             // If the independently requested market feed arrived later, do not call it original evidence.
             if(m!=null&&m.received>cut){market=new JSONArray();error="大盤收到時間晚於個股凍結";m=null;}
@@ -403,7 +403,7 @@ public final class HistoryActivity extends Activity {
             Result a=new Result();a.kind="REPLAY";a.symbol=sym;a.cut=cut;a.original=payload(original,market,s,m,d,"Yahoo retrospective");a.external=payload(slice(all,d,s.received,60),slice(m.bars,d,m.received,300),s,m,d,"Yahoo replay");a.source="Yahoo replay";a.message="前日真實分K回放｜事後重建，不是當時警報";return a;});
     }
     private void verify(){
-        if(event==null){todayReplay();return;}if(event.kind.equals("DEMO")){message("模擬不能用真實行情核實");return;}
+        if(event==null){captureOrToday();return;}if(event.kind.equals("DEMO")){message("模擬不能用真實行情核實");return;}
         final long id=event.id;final String d=day(event.cut),sym=event.symbol;
         if(LocalDate.parse(d).isBefore(dt(now()).toLocalDate().minusDays(7))){message("超出近期查詢範圍，保留已存資料");return;}
         run(()->{String ix=sym.endsWith(".TWO")?"^TWOII":"^TWII";Feed m=d.equals(day(now()))?fetch(ix,"5m"):fetchYahoo(ix,"5m");TreeSet<String> dates=new TreeSet<>();for(JSONObject b:rows(m.bars))dates.add(day(time(b)));while(dates.size()>2)dates.pollFirst();if(!dates.contains(d))throw new IOException("不在最近兩個大盤交易日");
@@ -422,7 +422,7 @@ public final class HistoryActivity extends Activity {
 
     private void audit(){
         if(db==null)return;StringBuilder out=new StringBuilder();
-        try(Cursor c=db.rawQuery("SELECT started_ts,finished_ts,payload FROM patrol_audit ORDER BY id DESC LIMIT 3",null)){
+        try(Cursor c=db.rawQuery("SELECT started_ts,finished_ts,payload FROM patrol_audit WHERE payload NOT LIKE '%\"type\":\"ATTACK_SAMPLE\"%' ORDER BY id DESC LIMIT 3",null)){
             while(c.moveToNext()){JSONObject a=new JSONObject(c.getString(2));out.append(stamp(c.getLong(0))).append(" ～ ").append(dt(c.getLong(1)).format(HMS)).append('\n').append("龍頭 ").append(a.optInt("total")).append("｜有效 ").append(a.optInt("valid")).append("｜達量 ").append(a.optInt("qualified")).append("｜精查 ").append(a.optInt("analysed")).append('\n');
                 out.append("成交量 ").append(a.optString("volume_source","舊版")).append("｜1分K ").append(a.optInt("stock_ready")).append("｜新拐點 ").append(a.optInt("turn_count")).append('\n');
                 for(JSONObject item:rows(a.optJSONArray("decisions")==null?new JSONArray():a.optJSONArray("decisions"))){

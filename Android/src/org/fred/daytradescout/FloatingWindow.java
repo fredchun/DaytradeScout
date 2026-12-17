@@ -32,7 +32,7 @@ final class FloatingWindow {
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
     private java.util.Set<Long> activeIds=new java.util.HashSet<>();
-    void setActive(java.util.Set<Long> ids){activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
+    void setActive(java.util.Set<Long> ids){if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
     private ImageView idleIcon;
     private WindowManager.LayoutParams params;

@@ -35,6 +35,7 @@ final class ScoutRules {
         return "成交價格移動";
     }
     static boolean activeFresh(long now,long last){return last>0&&now>=last&&now-last<=45;}
+    static double volumeRate(long before,long after,long t0,long t1){return before>=0&&after>before&&t1>t0?(double)(after-before)/(t1-t0):Double.NaN;}
 
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
     // Analysis context and alert freshness are deliberately separate.

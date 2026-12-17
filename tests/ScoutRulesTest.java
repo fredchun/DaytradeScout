@@ -41,6 +41,7 @@ public class ScoutRulesTest {
   c(ScoutRules.bookPattern(1600,400,0,true).equals("成交增加價格停滯"));
   c(ScoutRules.earlyScale(.2,2,.1)==.1);c(Double.isNaN(ScoutRules.earlyScale(.1,1,.1)));
   c(ScoutRules.verifyEnd(135,5)==480);c(ScoutRules.activeFresh(145,100));c(!ScoutRules.activeFresh(146,100));
+  c(ScoutRules.volumeRate(1000,1100,100,120)==5);c(Double.isNaN(ScoutRules.volumeRate(1000,999,100,120)));c(Double.isNaN(ScoutRules.volumeRate(1000,1100,100,100)));
   System.out.println("Scout threshold, MSO-V and R7 direction tests passed");
  }
 }
