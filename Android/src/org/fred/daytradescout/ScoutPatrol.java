@@ -375,7 +375,10 @@ final class ScoutPatrol implements AutoCloseable {
     }
     private static Trade latestTrade(Quote q)throws Exception{
         Trade v=tradeRows(q).lastEntry().getValue();
-        if(now()-v.ts>30||Math.abs(v.price-q.price)>1e-6||Math.abs(v.ts-q.observed)>65||now()-q.received>25)throw new IOException("成交與五檔快照未吻合");
+        long age=now()-v.ts,offset=v.ts-q.observed;
+        if(age<0||age>30||now()-q.received>25)throw new IOException("成交或五檔快照過期");
+        if(q.exactSeconds?Math.abs(offset)>30:(offset< -5||offset>65))throw new IOException("成交與五檔時間窗未吻合");
+        if(Math.abs(v.price-q.price)>1e-6)throw new IOException("成交與五檔價格未吻合");
         return v;
     }
     static HistoryActivity.Feed captureLive(Context context,String symbol,String source)throws Exception{
@@ -636,7 +639,7 @@ final class ScoutPatrol implements AutoCloseable {
         double rr=room(q,dir);
         JSONObject k=s.get(last),k1=s.get(last-60),k3=s.get(last-180),at=s.get(confirmed-60),at5=s.get(confirmed-360);
         double atr=atr(s,last-180),v1=sum(s,last,5),v0=sum(s,last-300,5);
-        if(!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0){x.reason=source+"成交量待核｜最近10分鐘未完整核合｜"+stock.evidence.optInt("volume_ready_bars")+"/"+stock.evidence.optInt("bar_count")+"根有量";return x;}
+        if(!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0){int ready=0;for(long z=last-540;z<=last;z+=60){JSONObject bar=s.get(z);if(bar!=null&&bar.optBoolean("volume_verified")&&Double.isFinite(vol(bar)))ready++;}x.reason=source+"成交量待核｜最近10分鐘 "+ready+"/10根已核"+(Double.isFinite(v0)&&v0<=0?"｜前5分量為零":"");return x;}
         if(k1==null||k3==null||at==null||at5==null||!Double.isFinite(atr)||atr<=0||!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0||!Double.isFinite(k.optDouble("mid",Double.NaN))){x.reason="精查缺資料："+(k1==null||k3==null?"1分連續K ":"")+(at==null||at5==null?"RS對齊K ":"")+(!Double.isFinite(atr)||atr<=0?"ATR14 ":"")+(!Double.isFinite(v1)||!Double.isFinite(v0)||v0<=0?"VA5 ":"")+(!Double.isFinite(k.optDouble("mid",Double.NaN))?"BB20":"");return x;}
         // Actual matched trade quantities, not book quantities. Yahoo mode requires complete 5s coverage
         // of both VA5 windows. PChome mode also checks the full-session sum against the dated quote total.
