@@ -119,7 +119,7 @@ final class ScoutPatrol implements AutoCloseable {
         ArrayList<AttackState> work;
         synchronized(layerLock){work=new ArrayList<>(attacks.values());}
         if(work.isEmpty())return;
-        work.sort((a,b)->Long.compare(a.lastValid,b.lastValid));
+        synchronized(layerLock){work.sort((a,b)->Long.compare(a.lastValid,b.lastValid));}
         long deadline=now()+25;
         ArrayList<Callable<Void>> jobs=new ArrayList<>();
         for(AttackState a:work)jobs.add(()->{try{attackSample(a,deadline);}catch(Exception e){attackInvalid(a,shortError(e));}return null;});
@@ -129,8 +129,8 @@ final class ScoutPatrol implements AutoCloseable {
     private void attackInvalid(AttackState a,String why){
         synchronized(layerLock){
             if(attacks.get(a.member.code)!=a)return;
-            a.alertDir=0;a.alertId=-1;a.alertTs=0;a.alertPrice=0;a.cool=0;
-            try{journal(a,"PENDING",new JSONObject().put("reason",why));}catch(Exception ignored){}
+            int old=a.alertDir;a.alertDir=0;a.alertId=-1;a.alertTs=0;a.alertPrice=0;a.cool=0;
+            try{journal(a,old==0?"PENDING":"REVOKE_DATA",new JSONObject().put("reason",why));}catch(Exception ignored){}
             if(now()-a.lastValid>120){
                 attacks.remove(a.member.code);
                 try{journal(a,"EXIT_DATA_STALE",new JSONObject().put("reason",why));}catch(Exception ignored){}
@@ -138,11 +138,11 @@ final class ScoutPatrol implements AutoCloseable {
         }
     }
     private void attackSample(AttackState a,long deadline)throws Exception{
-        if(closed||Thread.currentThread().isInterrupted()||now()>deadline-3)return;
+        if(closed||Thread.currentThread().isInterrupted()||now()>deadline-3)throw new IOException("ATTACK_TIMEOUT");
         Quote q=quote(a.member);
         if(!q.symbol.equals(a.symbol)||q.bid==null||q.ask==null||now()-q.observed>65||q.bid+q.ask<=0)throw new IOException("五檔報價待核");
         Trade tr=latestTrade(q);
-        if(tr.ts<a.entered-30||now()-tr.ts>30)throw new IOException("成交時間待核");
+        if(tr.ts<a.entered-30||now()-tr.ts>30||Math.abs(tr.ts-q.received)>20||(q.exactSeconds?Math.abs(tr.ts-q.observed)>5:tr.ts/60!=q.observed/60))throw new IOException("成交時間與五檔待核");
         AttackRules.Sample sample=new AttackRules.Sample(tr.ts,q.lots,q.bid,q.ask,tr.price);
         boolean needStructure;
         synchronized(layerLock){if(attacks.get(a.member.code)!=a)return;needStructure=a.structureTs==0||now()-a.structureTs>=75;}
@@ -172,7 +172,7 @@ final class ScoutPatrol implements AutoCloseable {
         synchronized(layerLock){
             if(closed||Thread.currentThread().isInterrupted()||now()>deadline||!session(now())||attacks.get(a.member.code)!=a)return;
             if(needStructure&&fresh!=null){a.structure=structure;a.structureTs=structureTs;a.frozen=fresh;a.contextMetrics=research;}
-            if(now()-a.structureTs>120)a.structure=0;
+            if(now()-a.structureTs>120||now()-tr.ts>30)a.structure=0;
             AttackRules.Sample previous=a.samples.peekLast();
             if(!AttackRules.append(a.samples,sample)){attackInvalid(a,"重複／累計量倒退");return;}
             a.lastValid=now();
