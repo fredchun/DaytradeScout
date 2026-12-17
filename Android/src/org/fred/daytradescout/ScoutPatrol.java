@@ -42,7 +42,7 @@ final class ScoutPatrol implements AutoCloseable {
     }
     static final class AttackView {
         final String code,name,sector,reason,detail;final long id,time,expires,lots,quoteTime;final double price;final int direction,preliminary,confidence;final double heat;
-        AttackView(AttackState a,String group){code=a.symbol;name=a.member.name;sector=group;id=a.alertId;time=a.alertTs>0?a.alertTs:a.entered;expires=a.lastValid+65;price=a.alertId>0?a.alertPrice:a.lastPrice;direction=a.alertDir;preliminary=now()-a.preliminaryTs<=120?a.preliminary:0;confidence=preliminary==0?0:a.confidence;heat=a.diagnostic==null?Double.NaN:a.diagnostic.optDouble("heat",Double.NaN);lots=a.lastLots;quoteTime=a.quoteTime;reason=a.reason;detail=a.reason+"\n"+a.structureReason+"｜"+a.marketReason+(a.diagnostic==null?"":"\n"+a.diagnostic.toString());}
+        AttackView(AttackState a,String group){code=a.symbol;name=a.member.name;sector=group;id=a.alertId;time=a.alertTs>0?a.alertTs:a.entered;expires=a.lastValid+65;price=a.alertId>0?a.alertPrice:a.lastPrice;direction=a.alertDir;preliminary=now()-a.preliminaryTs<=120?a.preliminary:0;confidence=preliminary==0?0:a.confidence;heat=a.diagnostic==null?Double.NaN:a.diagnostic.optDouble("heat",Double.NaN);lots=a.lastLots;quoteTime=a.quoteTime;reason=a.reason;detail=a.reason+"\n"+a.structureReason+"｜"+a.marketReason+(a.diagnostic==null?"\n取樣細項待核":"\n取樣證據 "+a.diagnostic.toString())+(a.contextMetrics==null?"\n價格結構待核":"\n價格結構證據 "+a.contextMetrics.toString());}
     }
     private final java.util.concurrent.atomic.AtomicInteger turnCount=new java.util.concurrent.atomic.AtomicInteger();
     private final HashMap<String,TreeMap<Integer,PchomeMinute.Sample>> yahooCache=new HashMap<>();
@@ -244,7 +244,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(dir!=0&&a.alertDir==0&&a.frozen!=null&&!r.conflict&&!revoked&&previous!=null&&a.structure==dir&&now()-tr.ts<=30){
                 long cut=now();JSONObject original=new JSONObject(a.frozen.toString());
                 JSONArray ss=new JSONArray();for(AttackRules.Sample v:a.samples)ss.put(new JSONObject().put("sample_ts",v.time).put("price",v.price).put("cumulative_lots",v.lots).put("bid5",v.bid).put("ask5",v.ask));
-                p.put("route","DUAL_ATTACK").put("direction",dir).put("confirmed_ts",cut).put("reference_price",tr.price).put("samples",ss).put("direction_research",a.contextMetrics);
+                p.put("route","DUAL_ATTACK").put("stock_name",a.member.name).put("direction",dir).put("confirmed_ts",cut).put("reference_price",tr.price).put("samples",ss).put("direction_research",a.contextMetrics);
                 original.put("metrics",p).put("direction",dir).put("rule_version","DUAL-R3");
                 try(SQLiteDatabase db=history()){
                     ContentValues cv=new ContentValues();cv.put("kind","ATTACK");cv.put("symbol",a.symbol);cv.put("event_ts",cut);cv.put("created_ts",cut);cv.put("payload",original.toString());a.alertId=db.insertOrThrow("events",null,cv);
