@@ -1,14 +1,14 @@
-name: Clean obsolete temporary APK releases
+name: Clean old Scout build artifacts
 on:
   push:
-    branches: [main]
+    branches: [cleanup-old-artifacts-20261217]
     paths: ['.github/workflows/cleanup-temporary-apks.yml']
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
   actions: write
 concurrency:
-  group: scout-clean-temporary-apks
+  group: scout-clean-old-artifacts
   cancel-in-progress: false
 jobs:
   clean:
@@ -16,7 +16,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Verify permanent release and remove only obsolete test packages
+      - name: Preserve permanent release and two recent backups; remove only reviewed old artifacts
         shell: bash
         run: |
           set -euo pipefail
@@ -24,17 +24,25 @@ jobs:
           pin="$(gh release download android-r1-0 --repo "$repo" --pattern signing-cert.sha256 --output -)"
           test "$pin" = "35747cc62d231d550923375edcd4c27559be067fd3db08fdf7e3f75a5c4c4f1b"
           gh release view android-r1-0 --repo "$repo" --json assets --jq '.assets[].name' | grep -Fx 'DayTradeScout-R1.0-arm64.apk'
-          gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/scout-release-tags"
-          while IFS= read -r tag; do
-            if [[ "$tag" =~ ^android-r1-0-test-[0-9]+$ ]]; then
-              gh release delete "$tag" --repo "$repo" --yes
-              echo "Removed obsolete test release: $tag (Git tag retained)"
+          for keep in 17072490902 17071029184; do
+            gh api "repos/$repo/actions/artifacts/$keep" --jq 'select(.expired == false and .name == "DayTradeScout-R1.0-permanent-arm64") | .id' | grep -Fx "$keep"
+          done
+          gh api --paginate "repos/$repo/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id,.name,.workflow_run.id] | @tsv' > "$RUNNER_TEMP/scout-artifacts"
+          while IFS=$'\t' read -r id name run; do
+            case "$id" in
+              17070651857|17070490238|16979782561|16979076411|16970475715|16969611709)
+                test "$name" = "DayTradeScout-R1.0-permanent-arm64" || exit 1 ;;
+              16968569817)
+                test "$name" = "scout-build-diagnostics-36" || exit 1 ;;
+              *) continue ;;
+            esac
+            test "$run" != "49962860483"
+            status="$(gh api "repos/$repo/actions/runs/$run" --jq .status)"
+            if [ "$status" != completed ]; then
+              echo "Skip active run $run"
+              continue
             fi
-          done < "$RUNNER_TEMP/scout-release-tags"
-          gh api --paginate "repos/$repo/actions/artifacts?per_page=100" --jq '.artifacts[] | select(.name == "DayTradeScout-R1.0-test-arm64") | .id' > "$RUNNER_TEMP/scout-test-artifact-ids"
-          while IFS= read -r id; do
-            [[ "$id" =~ ^[0-9]+$ ]] || exit 1
             gh api --method DELETE "repos/$repo/actions/artifacts/$id"
-            echo "Removed obsolete test artifact: $id"
-          done < "$RUNNER_TEMP/scout-test-artifact-ids"
-          gh release view android-r1-0 --repo "$repo" --json tagName,assets
+            echo "Deleted reviewed old artifact $id ($name), run $run"
+          done < "$RUNNER_TEMP/scout-artifacts"
+          gh api --paginate "repos/$repo/actions/artifacts?per_page=100" --jq '.artifacts[] | [.id,.name,.size_in_bytes] | @tsv'
