@@ -214,16 +214,18 @@ final class FloatingWindow {
                     double angle=m.optDouble("stock_angle",Double.NaN);long confirmed=m.optLong("confirmed_ts",c.getLong(2));
                     if(!Double.isFinite(angle)||confirmed<start||confirmed>=start+86400)continue;
                     String name=m.optString("stock_name",names.getOrDefault(code.split("\\.",2)[0],""));
-                    long observed=c.getLong(2),latest=Long.MIN_VALUE;double referencePrice=Double.NaN;
+                    long observed=c.getLong(2);double referencePrice=Double.NaN;
                     org.json.JSONArray stock=payload.optJSONArray("stock");
                     if(stock!=null)for(int k=0;k<stock.length();k++){
                         org.json.JSONObject bar=stock.optJSONObject(k);if(bar==null)continue;
                         long t=bar.optLong("t",0);double price=bar.optDouble("c",Double.NaN);
-                        if(t>0&&t+60<=observed&&t>latest&&Double.isFinite(price)&&price>0){latest=t;referencePrice=price;}
+                        if(t>0&&t+60==confirmed&&confirmed<=observed&&Double.isFinite(price)&&price>0){referencePrice=price;}
                     }
-                    int direction=m.optInt("direction",0);if(direction==0)direction=payload.optInt("direction",0);
-                    org.json.JSONObject research=m.optJSONObject("direction_research");
-                    Turn row=new Turn(c.getLong(0),code,name,angle,confirmed,m.optLong("quote_lots"),m.optBoolean("volume_unit_verified"),observed,referencePrice,direction,research==null?2:research.optInt("research_direction",0));row.sector=m.optString("sector",sectors.sector(code));recentTurns.add(row);
+                    int direction=0; // Legacy angle sign is never a valid live direction.
+                    try(android.database.Cursor ev=db.rawQuery("SELECT state FROM direction_eval WHERE event_id=?",new String[]{Long.toString(c.getLong(0))})){
+                        if(ev.moveToFirst())direction=TurnIntegrity.direction(ev.getString(0));
+                    }catch(Exception ignored){}
+                    Turn row=new Turn(c.getLong(0),code,name,angle,confirmed,m.optLong("quote_lots"),m.optBoolean("volume_unit_verified"),observed,referencePrice,direction,2);row.sector=m.optString("sector",sectors.sector(code));recentTurns.add(row);
                 }catch(Exception ignored){}
             }
         }catch(Exception ignored){}
@@ -295,7 +297,7 @@ final class FloatingWindow {
             LinearLayout detail=new LinearLayout(context);detail.setOrientation(LinearLayout.VERTICAL);
             TextView name=text(t.code.split("\\.",2)[0]+" "+t.name,16,pale);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.addView(name);
             String refPrice=Double.isFinite(t.referencePrice)&&t.referencePrice>0?String.format(Locale.TAIWAN,"%.2f",t.referencePrice):"待核";
-            TextView when=text((t.observed>0?dateText(t.observed,"HH:mm:ss"):"時間待核")+"  參 "+refPrice,12,0xffc9baa0);when.setSingleLine(true);detail.addView(when);
+            TextView when=text((showAttack?(t.observed>0?dateText(t.observed,"HH:mm:ss"):"時間待核")+" 參 ": (t.confirmed>0?"K "+dateText(t.confirmed,"HH:mm:ss"):"K待核")+" 收 ")+refPrice,12,0xffc9baa0);when.setSingleLine(true);detail.addView(when);
             TextView volume=text(showAttack?(t.lots>0?t.lots+"張｜":"")+t.reason:t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
