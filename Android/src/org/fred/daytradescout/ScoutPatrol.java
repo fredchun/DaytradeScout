@@ -129,7 +129,7 @@ final class ScoutPatrol implements AutoCloseable {
     private void attackInvalid(AttackState a,String why){
         synchronized(layerLock){
             if(attacks.get(a.member.code)!=a)return;
-            int old=a.alertDir;a.alertDir=0;a.alertId=-1;a.alertTs=0;a.alertPrice=0;a.cool=0;
+            int old=a.alertDir;a.alertDir=0;a.alertId=-1;a.alertTs=0;a.alertPrice=0;a.cool=0;a.samples.clear();a.warmup.clear();
             try{journal(a,old==0?"PENDING":"REVOKE_DATA",new JSONObject().put("reason",why));}catch(Exception ignored){}
             if(now()-a.lastValid>120){
                 attacks.remove(a.member.code);
