@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QEventLoop>
 #include <QTimeZone>
 #include <QTemporaryDir>
 #include <QSqlQuery>
@@ -19,7 +20,8 @@ int main(int argc,char **argv){
     CHECK(minimumLots(at(9,4),true)==1000);
     CHECK(minimumLots(at(9,5),true)==3000);
     CHECK(minimumLots(at(9,30),true)==3000);
-    CHECK(minimumLots(at(13,30),true)==3000);
+    CHECK(minimumLots(at(13,29),true)==3000);
+    CHECK(minimumLots(at(13,30),true)==-1);
     CHECK(minimumLots(at(13,31),true)==-1);
     CHECK(minimumLots(at(9,0),false)==-1);
     Stock s{"TWSE","TEST","Fixture"};
@@ -31,10 +33,37 @@ int main(int argc,char **argv){
     q.cumulativeLots=1000;
     CHECK(screen(s,q,now,water,true).route=="NORMAL");
     CHECK(screen(s,q,now,q.observedMs,true).route=="UNAVAILABLE");
-    q.recentVolumeExhausted=true;CHECK(screen(s,q,now,water,true).route=="EXCLUDED");
+    q.recentVolumeExhausted=true;auto paused=screen(s,q,now,water,true);CHECK(paused.route=="NORMAL"&&paused.lowPriority&&!paused.alertAllowed&&paused.stage=="TURN_CANDIDATE");
     q.recentVolumeExhausted=false;q.unitVerified=false;CHECK(screen(s,q,now,water,true).route=="UNAVAILABLE");
     q.unitVerified=true;
-    ScanScheduler scheduler;scheduler.start();CHECK(scheduler.begin());CHECK(!scheduler.begin());scheduler.finish();CHECK(scheduler.begin());scheduler.finish();scheduler.stop();CHECK(!scheduler.begin());
+    CHECK(!screen(s,q,now,water,true).alertAllowed);
+    CHECK(screen(s,q,now,water,true).stage=="TURN_CANDIDATE");
+    CHECK(fresh(121000,1000,StockBarMaxAgeMs)&&!fresh(121001,1000,StockBarMaxAgeMs));
+    CHECK(fresh(421000,1000,MarketBarMaxAgeMs)&&!fresh(421001,1000,MarketBarMaxAgeMs));
+    CHECK(fresh(31000,1000,AttackTradeMaxAgeMs)&&!fresh(31001,1000,AttackTradeMaxAgeMs));
+    CHECK(!fresh(1000,1001,TurnQuoteMaxAgeMs));
+    CHECK(screen(s,q,now,water,true,500).route=="UNAVAILABLE");
+    auto simulated=at(8,59);
+    ScanScheduler scheduler(nullptr,[&]{return simulated;},20);
+    CHECK(!scheduler.start(simulated.date()));
+    simulated=at(9,4);CHECK(!scheduler.start(QDate()));CHECK(!scheduler.start(simulated.date().addDays(-1)));
+    CHECK(scheduler.start(simulated.date()));
+    quint64 cancelled=0,timedOut=0;
+    QObject::connect(&scheduler,&ScanScheduler::scanCancelled,[&](quint64 id){cancelled=id;});
+    QObject::connect(&scheduler,&ScanScheduler::scanTimeout,[&](quint64 id){timedOut=id;});
+    auto first=scheduler.begin();CHECK(first&&scheduler.isCurrent(first)&&scheduler.busySince()>0);
+    CHECK(!scheduler.begin());CHECK(scheduler.finish(first));CHECK(!scheduler.finish(first));
+    auto second=scheduler.begin();CHECK(second!=first);scheduler.stop();
+    CHECK(cancelled==second&&!scheduler.running()&&!scheduler.isCurrent(second)&&!scheduler.begin());
+    CHECK(scheduler.start(simulated.date()));auto third=scheduler.begin();CHECK(third!=second);
+    CHECK(!scheduler.finish(second)&&scheduler.isCurrent(third));
+    QEventLoop loop;QObject::connect(&scheduler,&ScanScheduler::scanTimeout,&loop,&QEventLoop::quit);
+    QTimer::singleShot(1000,&loop,&QEventLoop::quit);loop.exec();
+    CHECK(timedOut==third&&cancelled==third&&!scheduler.isCurrent(third)&&scheduler.busySince()==0);
+    auto fourth=scheduler.begin();CHECK(fourth&&fourth!=third&&!scheduler.finish(third));
+    simulated=at(13,30);CHECK(!scheduler.isCurrent(fourth)&&!scheduler.begin()&&!scheduler.running());
+    CHECK(!scheduler.start(simulated.date()));
+    simulated=QDateTime(QDate(2026,12,19),QTime(10,0),QTimeZone("Asia/Taipei"));CHECK(!scheduler.start(simulated.date()));
     QTemporaryDir tmp;CHECK(tmp.isValid());
     const auto path=tmp.filePath("shared.db");
     {

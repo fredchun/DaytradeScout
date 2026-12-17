@@ -42,6 +42,12 @@ public class ScoutRulesTest {
   c(ScoutRules.earlyScale(.2,2,.1)==.1);c(Double.isNaN(ScoutRules.earlyScale(.1,1,.1)));
   c(ScoutRules.verifyEnd(135,5)==480);c(ScoutRules.activeFresh(145,100));c(!ScoutRules.activeFresh(146,100));
   c(ScoutRules.volumeRate(1000,1100,100,120)==5);c(Double.isNaN(ScoutRules.volumeRate(1000,999,100,120)));c(Double.isNaN(ScoutRules.volumeRate(1000,1100,100,100)));
-  System.out.println("Scout threshold, MSO-V and R7 direction tests passed");
+  c(ScoutRules.turnQuoteFresh(200,80,79));c(!ScoutRules.turnQuoteFresh(201,80,79));c(!ScoutRules.turnQuoteFresh(200,80,80));
+  c(ScoutRules.attackFresh(200,170,180,170,169));c(!ScoutRules.attackFresh(201,170,180,170,169));
+  c(!ScoutRules.attackFresh(200,169,180,190,160));c(!ScoutRules.attackFresh(200,180,179,190,160));c(!ScoutRules.attackFresh(200,180,190,201,160));
+  c(ScoutRules.alertMinute(540)&&ScoutRules.alertMinute(719)&&!ScoutRules.alertMinute(720)&&!ScoutRules.alertMinute(810));
+  ScoutRules.RoundLease old=new ScoutRules.RoundLease(1,1000);c(old.valid(1000)&&old.valid(110999)&&!old.valid(111000));old.cancel();c(!old.valid(1001));
+  ScoutRules.RoundLease next=new ScoutRules.RoundLease(2,111000);c(next.valid(111000)&&!old.valid(111000)&&next.generation!=old.generation);
+  System.out.println("Scout threshold, MSO-V and R7.1 guarded-round tests passed");
  }
 }

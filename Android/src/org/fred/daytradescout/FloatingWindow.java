@@ -32,7 +32,7 @@ final class FloatingWindow {
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
     private java.util.Set<Long> activeIds=new java.util.HashSet<>();
-    void setActive(java.util.Set<Long> ids){if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
+    void setActive(java.util.Set<Long> ids){if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
     private ImageView idleIcon;
     private WindowManager.LayoutParams params;
@@ -203,7 +203,7 @@ final class FloatingWindow {
                 try{
                     String code=c.getString(1);org.json.JSONObject payload=new org.json.JSONObject(c.getString(3));org.json.JSONObject m=payload.optJSONObject("metrics");if(m==null)continue;
                     double angle=m.optDouble("stock_angle",Double.NaN);long confirmed=m.optLong("confirmed_ts",c.getLong(2));
-                    if(confirmed<start||confirmed>=start+86400)continue;
+                    if(confirmed<start||confirmed>=start+86400||!m.optBoolean("alert_allowed",true)||!ScoutStatus.alertHours(confirmed*1000L))continue;
                     String name=m.optString("stock_name",names.getOrDefault(code.split("\\.",2)[0],""));
                     long observed=c.getLong(2),latest=Long.MIN_VALUE;double referencePrice=Double.NaN;
                     org.json.JSONArray stock=payload.optJSONArray("stock");
@@ -222,7 +222,7 @@ final class FloatingWindow {
         sortTurns();
     }
     void showTurn(long id,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){
-        if(!attached)return;
+        if(!attached||!ScoutStatus.alertHours(System.currentTimeMillis())||!ScoutStatus.alertHours(confirmed*1000L))return;
         String d=dateText(confirmed,"yyyy-MM-dd");
         if(!d.equals(turnDay)){recentTurns.clear();selectedTurn=null;confirmedId=-1;lastTapId=-1;explicitSelection=false;turnDay=d;}
         for(Turn t:recentTurns)if(t.id==id)return;
@@ -278,7 +278,7 @@ final class FloatingWindow {
             TextView volume=text(t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
-            boolean live=activeIds.contains(t.id)&&ScoutStatus.regularHours(System.currentTimeMillis());
+            boolean live=activeIds.contains(t.id)&&ScoutStatus.alertHours(System.currentTimeMillis());
             TextView direction=text((live?"":"歷史 ")+(t.direction==1?"核驗偏多 ↑":t.direction==-1?"核驗偏空 ↓":"方向待核"),12,live?(t.direction==1?0xffef5252:t.direction==-1?0xff36a66c:gold):0xffaa9b84);direction.setGravity(Gravity.RIGHT);direction.setSingleLine(true);prediction.addView(direction);
             // Legacy and auxiliary directions are historical, never an active signal.
             TextView angle=text(Double.isFinite(t.angle)?String.format(Locale.TAIWAN,"%+.1f°",t.angle):"盤口",16,gold);angle.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);prediction.addView(angle);
@@ -297,7 +297,7 @@ final class FloatingWindow {
     }
     private void refreshStatus(){
         current=ScoutStatus.resolve(System.currentTimeMillis(),latestSnapshot);
-        int active=ScoutStatus.regularHours(System.currentTimeMillis())?activeIds.size():0;
+        int active=ScoutStatus.alertHours(System.currentTimeMillis())?activeIds.size():0;
         badgeView.setVisibility(active>0?View.VISIBLE:View.GONE);if(active>0){badgeView.setText(active>99?"99+":Integer.toString(active));badgeView.setBackgroundColor(0xffb62b35);}
         idleIcon.setAlpha(active>0?1f:0.78f);
         idleFrame.setContentDescription("展開當沖偵察機");

@@ -62,7 +62,7 @@ bool ScoutRepository::appendDecision(qint64 id,const Stock &s,const Quote &v,con
     q.addBindValue(std::isfinite(v.price)&&v.price>0?QVariant(v.price):QVariant());
     q.addBindValue(v.unitVerified&&v.cumulativeLots&&*v.cumulativeLots>=0?QVariant(*v.cumulativeLots):QVariant());
     q.addBindValue(d.minimumLots);q.addBindValue(d.route);
-    q.addBindValue(QString::fromUtf8(QJsonDocument(QJsonObject{{"reason",d.reason},{"source",v.source}}).toJson(QJsonDocument::Compact)));
+    q.addBindValue(QString::fromUtf8(QJsonDocument(QJsonObject{{"reason",d.reason},{"source",v.source},{"stage",d.stage},{"alert_allowed",false},{"low_priority",d.lowPriority}}).toJson(QJsonDocument::Compact)));
     return q.exec()||fail(q.lastError().text());
 }
 bool ScoutRepository::finishRun(qint64 id,qint64 ms,const QString &status,const QString &note){

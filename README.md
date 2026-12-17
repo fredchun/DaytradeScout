@@ -1,5 +1,12 @@
 # DayTradeScout｜當沖偵察機 R1.0 development
 
+## R7.1 調度稽核（R7 策略不重寫）
+- Qt C++ ScoutEngine 是未接手機巡邏的純 TURN 粗篩與調度基礎；Android 由 ScoutPatrol.java 單一即時引擎執行 TURN/ATTACK。不得再造第二套 ATTACK。
+- C++ 必須提供經核實交易日期；09:00 至 13:30 前、週一至週五才允許啟動/掃描。120秒調度、105秒 watchdog；每次 begin 產生唯一 generation，finish/isCurrent 必須帶 token。stop/timeout 撤銷 token 並要求外部 worker 取消；外部未來接入時必須在寫入前核驗 token，不得任由舊工作覆蓋新資料。
+- TURN quote 120秒、完成1分K 120秒、大盤5分節點420秒、ATTACK 報價及成交30秒並與日期/價格核合。NORMAL 永遠 alert_allowed=false；最近成交暫停保留低優先候選，不永久排除。
+- Java 每輪 lease 與110秒 watchdog，取消並 interrupt；等待單一 controller 真正退出才開新一輪；舊 worker 不得發布/入池/新增 TURN，股票工作占用以 lease 所有權解除。HTTP 讀取有期限及中斷檢查，不修改 Msg46 解碼。ATTACK 45秒無進展/180秒總時限仍有效，午12:00後只凍結研究證據，不浮警；13:30後不查盤中五檔。Android 尚無獨立交易所休市日曆，先以時段與當日已核對行情/成交防止舊資料提示；平日休市仍可能嘗試詢價。
+- SQL schema、固定簽章、包名、原始證據不變。新護欄需CI與手機實測；watchdog不是強制終止任意阻塞的OS呼叫。
+
 ## MSO-V R7 方向稽核修正（基於 R6 f210b98）
 - TURN 120秒保存拐點；ATTACK 15秒目標週期（最多8檔、4工作執行緒，實際網路延遲可能更長）。三筆不同時間成交、累計量增加、價格兩段同向與完整1分K結構才提示；逆轉、退熱或逾期撤銷。新事件不再用角度正負當方向。
 - 交易時段保留完整五檔，極端失衡只提升偵察。背離、價位移動及成交停滯供研究，不假裝辨識撤單或主動買賣方。

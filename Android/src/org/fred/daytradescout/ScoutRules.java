@@ -17,6 +17,19 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7-direction-audit";
+    static final String SCHEDULER_REVISION="R7.1-guarded-round";
+    static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
+    static final long ROUND_WATCHDOG_MS=110000;
+    static boolean fresh(long now,long evidence,long age){return evidence>0&&now>=evidence&&age>=0&&now-evidence<=age;}
+    static boolean turnQuoteFresh(long cut,long observed,long watermark){return observed>watermark&&fresh(cut,observed,TURN_QUOTE_MAX_SEC);}
+    static boolean attackFresh(long cut,long observed,long received,long trade,long watermark){return observed>watermark&&trade>watermark&&observed<=received&&fresh(cut,observed,ATTACK_TRADE_MAX_SEC)&&fresh(cut,trade,ATTACK_TRADE_MAX_SEC)&&fresh(cut,received,25)&&Math.abs(trade-observed)<=ATTACK_TRADE_MAX_SEC;}
+    static boolean alertMinute(int minute){return minute>=540&&minute<720;}
+    static final class RoundLease {
+        final long generation,startMs,deadlineMs;volatile boolean cancelled;
+        RoundLease(long generation,long startMs){this.generation=generation;this.startMs=startMs;deadlineMs=startMs+ROUND_WATCHDOG_MS;}
+        boolean valid(long elapsedMs){return !cancelled&&elapsedMs>=startMs&&elapsedMs<deadlineMs;}
+        void cancel(){cancelled=true;}
+    }
     static final int[] VERIFY_MINUTES={3,5,10,15,20,30};
     static long verifyEnd(long observed,int minutes){return ((observed+minutes*60L+59)/60)*60;}
     static int priceDirection(double before,double after){return !Double.isFinite(before)||!Double.isFinite(after)?0:after>before+1e-8?1:after<before-1e-8?-1:0;}
@@ -41,7 +54,7 @@ final class ScoutRules {
     // Analysis context and alert freshness are deliberately separate.
     // A completed 5m bar is normal for the next five minutes; allow 120s delivery grace.
     static boolean contextFresh(long cut,long closed,int period){
-        return closed>0&&cut>=closed&&(period==60||period==300)&&cut-closed<=(period==60?120:420);
+        return (period==60||period==300)&&fresh(cut,closed,period==60?STOCK_BAR_MAX_SEC:MARKET_BAR_MAX_SEC);
     }
     static boolean newAlert(long cut,long stockClosed,long marketClosed,long watermark){
         return stockClosed>watermark&&marketClosed>watermark&&cut>=stockClosed&&cut>=marketClosed&&cut-stockClosed<=120&&cut-marketClosed<=120;

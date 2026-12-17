@@ -21,14 +21,18 @@ final class ScoutStatus {
         int day=c.get(Calendar.DAY_OF_WEEK), minute=c.get(Calendar.HOUR_OF_DAY)*60+c.get(Calendar.MINUTE);
         return day>=Calendar.MONDAY&&day<=Calendar.FRIDAY&&minute>=540&&minute<810;
     }
+    static boolean alertHours(long now){
+        Calendar c=Calendar.getInstance(TimeZone.getTimeZone("Asia/Taipei"));c.setTimeInMillis(now);
+        return regularHours(now)&&ScoutRules.alertMinute(c.get(Calendar.HOUR_OF_DAY)*60+c.get(Calendar.MINUTE));
+    }
     static ScoutStatus resolve(long now,Snapshot s){
         if(!regularHours(now))return new ScoutStatus(Mode.OFF_SESSION,0,0);
         if(s==null||!s.tradingDayVerified||!s.liveVerified)return new ScoutStatus(Mode.TRIAL_ONLY,0,0);
         if(s.observedMs<=0||s.observedMs>now||s.validUntilMs<=now||s.validUntilMs<s.observedMs||
             s.validUntilMs-s.observedMs>300000L||s.l2<0||s.l3<0)
             return new ScoutStatus(Mode.FEED_STALE,0,0);
-        if(s.l3>0)return new ScoutStatus(Mode.L3,s.l2,s.l3);
-        if(s.l2>0)return new ScoutStatus(Mode.L2,s.l2,0);
+        if(alertHours(now)&&s.l3>0)return new ScoutStatus(Mode.L3,s.l2,s.l3);
+        if(alertHours(now)&&s.l2>0)return new ScoutStatus(Mode.L2,s.l2,0);
         return new ScoutStatus(s.scanning?Mode.SCANNING:Mode.STANDBY,0,0);
     }
     String badge(){
