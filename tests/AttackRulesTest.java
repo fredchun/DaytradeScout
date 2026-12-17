@@ -26,6 +26,13 @@ public class AttackRulesTest {
         check(!AttackRules.append(q,new AttackRules.Sample(190,900,900,100,51)),"volume rollback");
         check(AttackRules.append(q,new AttackRules.Sample(300,1300,900,100,51))&&q.size()==1,"gap resets evidence");
         check(AttackRules.evaluate(q,1,1,.1).direction==0,"gap no attack");
-        System.out.println("AttackRules direction-first tests passed");
+        ArrayDeque<AttackRules.Sample> staggered=new ArrayDeque<>();
+        for(int i=0;i<3;i++)check(AttackRules.append(staggered,new AttackRules.Sample(100+i*55,1000+i*220,900,100,50+i*.2)),"staggered");
+        check(AttackRules.evaluate(staggered,1,1,.1).direction==1,"three minute window tolerates staggered samples");
+        check(!AttackRules.append(staggered,new AttackRules.Sample(210,1440,900,100,50.4)),"duplicate not counted");
+        check(staggered.size()==3,"duplicate preserves valid samples");
+        check(AttackRules.append(staggered,new AttackRules.Sample(250,1600,900,100,50.3)),"new opposite trade");
+        check(AttackRules.evaluate(staggered,1,1,.1).direction==0,"latest opposite move veto");
+        System.out.println("AttackRules R2 direction-first tests passed");
     }
 }
