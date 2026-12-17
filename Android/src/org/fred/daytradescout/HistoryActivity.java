@@ -76,7 +76,7 @@ public final class HistoryActivity extends Activity {
     // Msg46 has no trading date or confirmed quantity unit; never persist this as a scored verification.
     private static Feed pchomePreview(String sym,String d)throws Exception{
         if(!d.equals(day(now())))throw new IOException("PChome 無指定歷史日期，保留原始證據");
-        PchomeMinute.Snapshot pc=PchomeMinute.fetch(sym.split("\\\\.",2)[0],System.currentTimeMillis()+15000);
+        PchomeMinute.Snapshot pc=PchomeMinute.fetch(sym.substring(0,sym.indexOf('.')),System.currentTimeMillis()+15000);
         if(!day(pc.received).equals(d))throw new IOException("跨日快照");
         long midnight=LocalDate.parse(d).atStartOfDay(TW).toEpochSecond();
         int cutoff=(int)Math.min(48600,pc.received-midnight);
