@@ -178,12 +178,13 @@ final class ScoutPatrol implements AutoCloseable {
         JSONObject r=directionResearch(s,m,market,q,z,cut,u,v,atr,ScoutRules.angle(u/atr,v/atr));
         int p=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote"),mv=r.optInt("market_vote"),rs=r.optInt("rs_vote");
         boolean marketKnown=r.has("market_vote");
-        int dir=r.optBoolean("bb_ready")&&p!=0&&mid==p&&(!marketKnown||mv!=-p||rs==p)?p:0;
+        int pivot=r.optInt("pivot_direction");
+        int dir=r.optBoolean("bb_ready")&&pivot!=0&&(p==0||p==pivot)&&(!marketKnown||mv!=-pivot||rs==pivot)?pivot:0;
         String why=!r.optBoolean("bb_ready")?"BB待核":p==0?"價格結構方向未定":mid!=p?"布林中軌與價格未同向":marketKnown&&mv==-p&&rs!=p?"大盤反向且RS未支持":"個股結構同向";
         JSONObject frozen=HistoryActivity.payload(sb,mb,stock,market,d,"ATTACK 完成K線與共用大盤").put("baseline",q.ref);
         synchronized(layerLock){
             if(closed||attacks.get(a.member.code)!=a||!session(now()))return;
-            a.structure=dir;a.contextDir=p!=0&&mid!=-p?p:0;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=why;
+            a.structure=dir;a.contextDir=pivot;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=r.optString("pivot_reason")+"｜"+why;
             ArrayDeque<AttackRules.Sample> recent=new ArrayDeque<>();for(AttackRules.Sample sample:a.samples)if(now()-sample.time<=AttackRules.STALE)recent.add(sample);
             AttackRules.Result preliminaryResult=AttackRules.evaluate(recent,a.baseline,a.contextDir,tick(q.price));
             a.preliminary=preliminaryResult.preliminary;a.confidence=preliminaryResult.confidence;a.preliminaryTs=z+60;
@@ -481,6 +482,38 @@ final class ScoutPatrol implements AutoCloseable {
     // All features are restricted to the triggering completed candle, not later comparison data.
     // Score/coverage is signed weighted evidence, not a probability; missing fields are not votes.
     // Keep the legacy direction immutable; research is a separately stored hypothesis.
+    // USER RULE: PChome completed 1m BB20 + actual pivot H/L price and verified volume
+    // are mandatory directional evidence. Angle, DOM and market alone cannot override.
+    // Research thresholds (RV 1.3, displacement 0.25 ATR) require replay validation.
+    private static void pivotEvidence(TreeMap<Long,JSONObject> s,long z,double atr,JSONObject out)throws JSONException{
+        out.put("pivot_direction",0).put("pivot_reason","布林極值／成交量待核");
+        if(!Double.isFinite(atr)||atr<=0||!contiguous(s,z,26))return;
+        int direction=0;JSONObject best=null;
+        for(int offset=1;offset<=3;offset++){
+            long t=z-offset*60L;JSONObject p=s.get(t),before=s.get(t-60),after=s.get(t+60),last=s.get(z);
+            double l=p.optDouble("l"),h=p.optDouble("h"),lo=p.optDouble("lower"),up=p.optDouble("upper"),px=close(last);
+            if(!Double.isFinite(lo)||!Double.isFinite(up)||up<=lo)continue;
+            boolean low=l<=before.optDouble("l")&&l<after.optDouble("l")&&l<=lo+.1*(up-lo)&&px>lo&&px-l>=.25*atr;
+            boolean high=h>=before.optDouble("h")&&h>after.optDouble("h")&&h>=up-.1*(up-lo)&&px<up&&h-px>=.25*atr;
+            for(long k=t+60;k<=z;k+=60){JSONObject b=s.get(k);if(b.optDouble("l")<=l)low=false;if(b.optDouble("h")>=h)high=false;}
+            double slope=out.optDouble("bb_mid_slope",Double.NaN),outer=out.optDouble(low?"bb_lower_slope":"bb_upper_slope",Double.NaN);
+            if(low&&slope<-.05&&outer<-.05)low=false;
+            if(high&&slope>.05&&outer>.05)high=false;
+            int dir=low==high?0:low?1:-1;if(dir==0)continue;
+            double prior=0,post=0;boolean verified=p.optBoolean("volume_verified")&&Double.isFinite(vol(p));
+            for(long k=t-300;k<t;k+=60){JSONObject b=s.get(k);if(b==null||!b.optBoolean("volume_verified")||!Double.isFinite(vol(b))){verified=false;break;}prior+=vol(b);}
+            for(long k=t+60;k<=z;k+=60){JSONObject b=s.get(k);if(!b.optBoolean("volume_verified")||!Double.isFinite(vol(b))){verified=false;break;}post+=vol(b);}
+            double rv=verified&&prior>0?post/offset/(prior/5):Double.NaN;
+            JSONObject e=new JSONObject().put("pivot_ts",t).put("pivot_price",dir>0?l:h).put("pivot_kind",dir>0?"LOW":"HIGH").put("pivot_candidate",dir).put("confirmation_price",px).put("volume_verified",verified);
+            finite(e,"pivot_lots",verified?vol(p)/1000:Double.NaN);finite(e,"pivot_rv",rv);
+            if(best==null)best=e;
+            if(!Double.isFinite(rv)||rv<1.3)continue;
+            if(direction!=0&&direction!=dir){out.put("pivot_reason","高低極值方向衝突");return;}
+            if(direction==0){direction=dir;best=e;}
+        }
+        if(best!=null)out.put("pivot_evidence",best);
+        out.put("pivot_direction",direction).put("pivot_reason",direction==0?"極值或反轉量未確認":"布林極值與反轉量已核");
+    }
     private static JSONObject directionResearch(TreeMap<Long,JSONObject> s,TreeMap<Long,JSONObject> m,HistoryActivity.Feed market,Quote q,long z,long cut,double u,double v,double atr,double angle)throws JSONException{
         JSONObject out=new JSONObject().put("version","MSOV-R6-shadow-2").put("feature_end_ts",z+60).put("observed_ts",cut)
             .put("legacy_direction",angle>0?1:-1).put("turn_shape",ScoutRules.turnShape(u,v));
@@ -524,6 +557,7 @@ final class ScoutPatrol implements AutoCloseable {
             }
         }
         out.put("bb_ready",bbReady);if(!bbReady)out.put("bb_state","待核");
+        pivotEvidence(s,z,atr,out);
         // A market bar is start-labelled; its node becomes available only at start+300.
         // Require it to have been received before observation, and use matched stock end times.
         if(market!=null&&market.received<=cut&&q.ref>0){
@@ -612,7 +646,7 @@ final class ScoutPatrol implements AutoCloseable {
             long evaluated=now();
             double imbalance=q.bid!=null&&q.ask!=null&&q.bid>=0&&q.ask>=0&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):Double.NaN;
             boolean bookFresh=Double.isFinite(imbalance)&&q.observed<=evaluated&&q.received<=evaluated&&evaluated-q.observed<=(q.exactSeconds?30:75)&&evaluated-q.received<=35;
-            TurnIntegrity.Assessment a=TurnIntegrity.assess(r.optInt("price_vote"),r.optDouble("price_move3_atr",Double.NaN),r.optDouble("price_move5_atr",Double.NaN),imbalance,bookFresh);
+            TurnIntegrity.Assessment a=TurnIntegrity.assess(r.optInt("pivot_direction"),r.optDouble("price_move3_atr",Double.NaN),r.optDouble("price_move5_atr",Double.NaN),imbalance,bookFresh);
             JSONObject ev=new JSONObject().put("state",a.state).put("preliminary_direction",a.preliminary).put("direction",a.direction).put("reason",a.reason).put("bar_time",x.turnTime).put("feature_end_ts",last+60).put("detected_at",cut).put("evaluated_at",evaluated).put("source_time",q.observed).put("reference_price",q.price).put("reference_price_type","observed_quote_not_fill").put("book_fresh",bookFresh).put("evidence_ids",evidenceIds).put("direction_research",r).put("rule_version","TURN-R4");
             finite(ev,"snapshot_imbalance",imbalance);
             ev.put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
