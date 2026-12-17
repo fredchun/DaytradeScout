@@ -16,6 +16,22 @@ final class ScoutRules {
         double deg=Math.toDegrees(Math.atan(v/atr)-Math.atan(u/atr));
         return Math.abs(deg)>=30&&Math.abs(v-u)>=.5*atr?deg:Double.NaN;
     }
+    // Shadow research only: missing evidence is not a neutral vote or a fabricated value.
+    // 25 middle, 20 outer/width, 20 price, 15 aligned RS, 5 market, 15 verified volume.
+    static int researchDirection(int score,int coverage,int priceVote,int midVote,boolean bbReady){
+        if(coverage<40||Math.abs(score)<Math.max(25,coverage*.50))return 0;
+        int d=score>0?1:-1;
+        if(priceVote!=d||(bbReady&&midVote==-d))return 0;
+        return d;
+    }
+    static String turnShape(double u,double v){
+        if(u<0&&v>0)return "向上反轉";
+        if(u>0&&v<0)return "向下反轉";
+        if(u<=0&&v<=0)return v>u?"下跌減速":"下跌加速";
+        if(u>=0&&v>=0)return v<u?"上漲減速":"上漲加速";
+        return v>0?"向上變化":v<0?"向下變化":"走平";
+    }
+    static int vote(double value,double threshold){return !Double.isFinite(value)?0:value>threshold?1:value< -threshold?-1:0;}
     static double angle(double previous,double current){return Math.toDegrees(Math.atan(current/.1)-Math.atan(previous/.1));}
     static int angleLevel(double previous,double current){
         if(!Double.isFinite(previous)||!Double.isFinite(current)||Math.abs(current)<.10-1e-9||Math.abs(current-previous)<.15-1e-9)return 0;

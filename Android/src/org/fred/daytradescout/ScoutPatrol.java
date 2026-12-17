@@ -255,6 +255,84 @@ final class ScoutPatrol implements AutoCloseable {
             if(dir<0&&(b.optDouble("h")>=hi&&close(b)<hi&&close(b)<b.optDouble("o")||close(p)>=pm&&close(b)<mid))return true;
         }return false;
     }
+    private static void finite(JSONObject out,String key,double value)throws JSONException{
+        out.put(key,Double.isFinite(value)?value:JSONObject.NULL);
+    }
+    private static boolean contiguous(TreeMap<Long,JSONObject> s,long end,int count){
+        for(int i=0;i<count;i++){JSONObject b=s.get(end-i*60);if(b==null||!Double.isFinite(close(b))||close(b)<=0)return false;}
+        return true;
+    }
+    private static double verifiedSum(TreeMap<Long,JSONObject> s,long end){
+        for(int i=0;i<5;i++){JSONObject b=s.get(end-i*60);if(b==null||!b.optBoolean("volume_verified"))return Double.NaN;}
+        return sum(s,end,5);
+    }
+    // All features are restricted to the triggering completed candle, not later comparison data.
+    private static JSONObject directionResearch(TreeMap<Long,JSONObject> s,TreeMap<Long,JSONObject> m,HistoryActivity.Feed market,Quote q,long z,long cut,double u,double v,double atr,double angle)throws JSONException{
+        JSONObject out=new JSONObject().put("version","MSOV-R6-shadow-1").put("feature_end_ts",z+60).put("observed_ts",cut)
+            .put("legacy_direction",angle>0?1:-1).put("turn_shape",ScoutRules.turnShape(u,v));
+        int score=0,coverage=0,priceVote=0,midVote=0;boolean bbReady=false;
+        double px=close(s.get(z));
+        if(contiguous(s,z,6)&&Double.isFinite(atr)&&atr>0){
+            double p3=(px-close(s.get(z-180)))/atr,p5=(px-close(s.get(z-300)))/atr;
+            int d3=ScoutRules.vote(p3,.25),d5=ScoutRules.vote(p5,.5);
+            priceVote=d3!=0&&d3==d5?d3:0;
+            score+=20*priceVote;coverage+=20;finite(out,"price_move3_atr",p3);finite(out,"price_move5_atr",p5);
+        }
+        out.put("price_vote",priceVote);
+        // Need 23 consecutive same-session closes for BB20 at t and t-3.
+        if(contiguous(s,z,23)&&Double.isFinite(atr)&&atr>0){
+            JSONObject a=s.get(z),b=s.get(z-180);
+            double up=a.optDouble("upper",Double.NaN),mid=a.optDouble("mid",Double.NaN),lo=a.optDouble("lower",Double.NaN);
+            double pu=b.optDouble("upper",Double.NaN),pm=b.optDouble("mid",Double.NaN),pl=b.optDouble("lower",Double.NaN);
+            if(Double.isFinite(up)&&Double.isFinite(lo)&&Double.isFinite(mid)&&Double.isFinite(pu)&&Double.isFinite(pm)&&Double.isFinite(pl)&&mid>0&&pm>0&&up>lo&&pu>pl){
+                bbReady=true;
+                double su=(up-pu)/(3*atr),sm=(mid-pm)/(3*atr),sl=(lo-pl)/(3*atr);
+                double bw=(up-lo)/mid*100,old=(pu-pl)/pm*100,pb=(px-lo)/(up-lo),oldPb=(close(s.get(z-180))-pl)/(pu-pl);
+                midVote=ScoutRules.vote(sm,.05);
+                int midSupport=midVote>0&&pb>=.5?1:midVote<0&&pb<=.5?-1:0;
+                int outer=bw-old>.01?(su>.05&&midVote>0?1:sl<-.05&&midVote<0?-1:0):0;
+                score+=25*midSupport+20*outer;coverage+=45;
+                String state=outer==1?"多方擴張":outer==-1?"空方擴張":bw-old<-.01?"收口":midVote<0&&sl>0?"空方衰竭待核":midVote>0&&su<0?"多方衰竭待核":"結構觀察";
+                out.put("bb_state",state).put("bb_mid_vote",midVote).put("bb_outer_vote",outer);
+                finite(out,"bb_upper_slope",su);finite(out,"bb_mid_slope",sm);finite(out,"bb_lower_slope",sl);finite(out,"bb_width_pct",bw);finite(out,"bb_width_change_pp",bw-old);finite(out,"percent_b",pb);finite(out,"percent_b_change",pb-oldPb);
+            }
+        }
+        out.put("bb_ready",bbReady);if(!bbReady)out.put("bb_state","待核");
+        // A market bar is start-labelled; its node becomes available only at start+300.
+        // Require it to have been received before observation, and use matched stock end times.
+        if(market!=null&&market.received<=cut&&q.ref>0){
+            Map.Entry<Long,JSONObject> entry=m.floorEntry(z+60-300);
+            if(entry!=null){
+                long mt=entry.getKey(),node=mt+300;JSONObject cur=entry.getValue(),prev=m.get(mt-300),prev2=m.get(mt-600);
+                double ref=cur.optDouble("mis_previous_close",Double.NaN);
+                if(ref>0&&Double.isFinite(ref)&&cut-node<=420&&prev!=null){
+                    double mr=(close(cur)-close(prev))/ref*100;
+                    int marketVote=ScoutRules.vote(mr,.10);score+=5*marketVote;coverage+=5;
+                    finite(out,"market_move5_pp",mr);out.put("market_node_ts",node).put("market_vote",marketVote);
+                    if(prev2!=null)finite(out,"market_angle",ScoutRules.angle((close(prev)-close(prev2))/ref*100,mr));
+                    double amount=cur.optDouble("market_amount_yi",Double.NaN),before=prev.optDouble("market_amount_yi",Double.NaN);
+                    finite(out,"market_amount_yi",amount);finite(out,"market_cumulative_yi",cur.optDouble("market_cumulative_yi",Double.NaN));finite(out,"market_amount_ratio",before>0?amount/before:Double.NaN);
+                    // Turnover supports the market context; it is activity, never net flow or a direction by itself.
+                    out.put("market_amount_expansion",Double.isFinite(amount)&&before>0&&amount/before>=1.3);
+                    JSONObject a=s.get(node-60),b=s.get(node-360);
+                    if(a!=null&&b!=null&&contiguous(s,node-60,6)){
+                        double sr=(close(a)-close(b))/q.ref*100,rs=sr-mr;
+                        int rv=ScoutRules.vote(rs,.10);
+                        score+=15*rv;coverage+=15;
+                        finite(out,"stock_aligned_move5_pp",sr);finite(out,"delta_rs5_pp",rs);finite(out,"rs_level_pp",(close(a)/q.ref-close(cur)/ref)*100);out.put("rs_vote",rv);
+                    }
+                }
+            }
+        }
+        double va=verifiedSum(s,z),vb=verifiedSum(s,z-300);
+        if(Double.isFinite(va)&&Double.isFinite(vb)&&vb>0&&contiguous(s,z,6)){
+            double ratio=va/vb;int vv=ratio>=1.3?ScoutRules.vote((px-close(s.get(z-300)))/atr,.25):0;
+            score+=15*vv;coverage+=15;finite(out,"stock_va5",ratio);finite(out,"stock_v5_lots",va/1000);finite(out,"stock_prev_v5_lots",vb/1000);out.put("volume_vote",vv);
+        }
+        int dir=ScoutRules.researchDirection(score,coverage,priceVote,midVote,bbReady);
+        if(dir!=0&&room(q,dir)<2)dir=0;
+        return out.put("score",score).put("coverage",coverage).put("research_direction",dir).put("mode","SHADOW_ONLY");
+    }
     private Check analyse(Quote q,HistoryActivity.Feed market,long roundDeadline,String source)throws Exception{
         Check x=new Check();x.quote=q;int threshold=ScoutRules.minimum(minute(now()));if(threshold<0){x.reason="OFF_SESSION";return x;}
         if(q.bid!=null&&q.ask!=null)x.dom=ScoutRules.domLevel(q.bid,q.ask);
@@ -283,6 +361,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(remaining<2)continue;
             x.turnTime=z+60;
             x.turnMetrics=new JSONObject().put("route","STOCK_TURN_OBSERVATION").put("stock_angle",angle).put("stock_name",q.member.name).put("atr",ta).put("previous_move",u).put("current_move",v).put("pivot_ts",z).put("confirmed_ts",z+60).put("observed_ts",cut).put("direction",direction).put("room_pp",remaining).put("quote_lots",q.lots).put("quote_ts",q.observed).put("quote_price",q.price).put("quote_ref",q.ref).put("quote_url",q.url).put("volume_unit_verified",b2.optBoolean("volume_verified")).put("volume_source",source).put("note","個股拐角偵察提示；不代表交易方向已確認");
+            x.turnMetrics.put("direction_research",directionResearch(s,m,market,q,z,cut,u,v,ta,angle));
             x.turnOriginal=HistoryActivity.payload(sb,mb,stock,market,d,"Scout LIVE 股價拐點觀察").put("baseline",q.ref).put("metrics",x.turnMetrics).put("rule_version","MSOV-R5-turn-observation").put("direction",direction);
             // Save and notify immediately in the worker, without waiting for other symbols or MSO-V.
             long eventId=storeTurn(x);boolean saved=eventId>0;x.turnSaved=saved;

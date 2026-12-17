@@ -17,6 +17,14 @@ public class ScoutRulesTest {
   c(ScoutRules.stockTurn(-1,1,1)==90);
   c(Double.isNaN(ScoutRules.stockTurn(.1,.2,1)));
   c(Double.isNaN(ScoutRules.stockTurn(-1,1,0)));
+  c(ScoutRules.turnShape(-1,-.2).equals("下跌減速"));c(ScoutRules.turnShape(1,.2).equals("上漲減速"));
+  c(ScoutRules.turnShape(-1,1).equals("向上反轉"));c(ScoutRules.turnShape(1,-1).equals("向下反轉"));
+  c(ScoutRules.researchDirection(20,20,1,0,false)==0);
+  c(ScoutRules.researchDirection(40,40,1,0,false)==1);
+  c(ScoutRules.researchDirection(-40,40,-1,0,false)==-1);
+  c(ScoutRules.researchDirection(40,60,1,-1,true)==0);
+  c(ScoutRules.researchDirection(50,70,-1,1,true)==0);
+  c(ScoutRules.researchDirection(30,80,1,1,true)==0);
   System.out.println("Scout threshold and MSO-V tests passed");
  }
 }
