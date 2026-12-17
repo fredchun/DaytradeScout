@@ -37,12 +37,12 @@ final class ScoutPatrol implements AutoCloseable {
     private static final class AttackState {
         final Member member;final String symbol;final long entered;final ArrayDeque<AttackRules.Sample> samples=new ArrayDeque<>();
         final ArrayDeque<Double> warmup=new ArrayDeque<>();
-        double baseline;long lastValid,structureTs,alertId=-1,alertTs,nextDue,nextContext,quoteTime;int structure,cool,alertDir;double alertPrice,lastPrice;long lastLots;boolean inFlight,contextBusy;String reason="等待首次有效取樣",structureReason="1分K待核",marketReason="大盤待核";JSONObject frozen,contextMetrics,diagnostic;
+        double baseline;long lastValid,structureTs,alertId=-1,alertTs,nextDue,nextContext,quoteTime;int structure,contextDir,preliminary,confidence,cool,alertDir;long preliminaryTs;double alertPrice,lastPrice;long lastLots;boolean inFlight,contextBusy;String reason="等待首次有效取樣",structureReason="1分K待核",marketReason="大盤待核";JSONObject frozen,contextMetrics,diagnostic;
         AttackState(Quote q,double b){member=q.member;symbol=q.symbol;entered=now();lastValid=entered;baseline=b;lastPrice=q.price;lastLots=q.lots;quoteTime=q.observed;}
     }
     static final class AttackView {
-        final String code,name,sector,reason,detail;final long id,time,expires,lots,quoteTime;final double price;final int direction;
-        AttackView(AttackState a,String group){code=a.symbol;name=a.member.name;sector=group;id=a.alertId;time=a.alertTs>0?a.alertTs:a.entered;expires=a.lastValid+65;price=a.alertId>0?a.alertPrice:a.lastPrice;direction=a.alertDir;lots=a.lastLots;quoteTime=a.quoteTime;reason=a.reason;detail=a.reason+"\n"+a.structureReason+"｜"+a.marketReason+(a.diagnostic==null?"":"\n"+a.diagnostic.toString());}
+        final String code,name,sector,reason,detail;final long id,time,expires,lots,quoteTime;final double price;final int direction,preliminary,confidence;final double heat;
+        AttackView(AttackState a,String group){code=a.symbol;name=a.member.name;sector=group;id=a.alertId;time=a.alertTs>0?a.alertTs:a.entered;expires=a.lastValid+65;price=a.alertId>0?a.alertPrice:a.lastPrice;direction=a.alertDir;preliminary=now()-a.preliminaryTs<=120?a.preliminary:0;confidence=preliminary==0?0:a.confidence;heat=a.diagnostic==null?Double.NaN:a.diagnostic.optDouble("heat",Double.NaN);lots=a.lastLots;quoteTime=a.quoteTime;reason=a.reason;detail=a.reason+"\n"+a.structureReason+"｜"+a.marketReason+(a.diagnostic==null?"":"\n"+a.diagnostic.toString());}
     }
     private final java.util.concurrent.atomic.AtomicInteger turnCount=new java.util.concurrent.atomic.AtomicInteger();
     private final HashMap<String,TreeMap<Integer,PchomeMinute.Sample>> yahooCache=new HashMap<>();
@@ -94,7 +94,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(p==null||q.observed>p.observed)b.last=q;
         }
     }
-    private void promote(Quote q,boolean turn,int dom)throws Exception{
+    private void promote(Quote q,boolean turn,int dom,JSONObject turnMetrics)throws Exception{
         if(!session(now())||now()-q.observed>120||(!turn&&dom==0))return;
         double imbalance=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?Math.abs((double)(q.bid-q.ask)/(q.bid+q.ask)):0;
         synchronized(layerLock){
@@ -103,6 +103,10 @@ final class ScoutPatrol implements AutoCloseable {
             boolean warm=b!=null&&b.heat>=AttackRules.ENTER_HEAT;
             if(dom==0&&(!turn||(!warm&&imbalance<AttackRules.IMBALANCE)))return;
             AttackState a=new AttackState(q,b==null?Double.NaN:b.baseline);
+            JSONObject r=turnMetrics==null?null:turnMetrics.optJSONObject("direction_research");
+            if(r!=null){long ts=r.optLong("feature_end_ts");int pv=r.optInt("price_vote"),mid=r.optInt("bb_mid_vote");double signed=q.bid!=null&&q.ask!=null&&q.bid+q.ask>0?(double)(q.bid-q.ask)/(q.bid+q.ask):0;
+                if(ts>0&&now()-ts<=120&&pv!=0&&mid!=-pv&&signed*pv> -AttackRules.IMBALANCE){a.contextDir=pv;a.structureTs=ts;a.preliminary=pv;a.preliminaryTs=ts;a.confidence=1;}}
+            a.reason=a.preliminary!=0?"初判｜等待五檔複查":"等待首次有效取樣";
             JSONObject p=new JSONObject().put("reason",dom>0?"DOM_WATCH":"TURN_WARM").put("quote_ts",q.observed).put("price",q.price).put("sector",sectors.sector(q.symbol));
             if(b!=null)finite(p,"relative_heat",b.heat);
             journal(a,"ENTER",p);attacks.put(q.member.code,a);
@@ -137,7 +141,7 @@ final class ScoutPatrol implements AutoCloseable {
             if(attacks.get(a.member.code)!=a)return;
             int old=a.alertDir;a.alertDir=0;a.alertId=-1;a.alertTs=0;a.alertPrice=0;a.cool=0;a.reason=why;
             // A transport failure is not a reverse trade. Keep valid evidence until it actually ages out.
-            if(now()-a.lastValid>AttackRules.STALE){a.samples.clear();a.warmup.clear();}
+            if(now()-a.lastValid>AttackRules.STALE){a.samples.clear();a.warmup.clear();a.preliminary=0;a.confidence=0;}
             try{journal(a,old==0?"PENDING":"REVOKE_DATA",new JSONObject().put("reason",why).put("retained_samples",a.samples.size()));}catch(Exception ignored){}
             if(now()-a.lastValid>180){
                 attacks.remove(a.member.code);
@@ -179,7 +183,9 @@ final class ScoutPatrol implements AutoCloseable {
         JSONObject frozen=HistoryActivity.payload(sb,mb,stock,market,d,"ATTACK 完成K線與共用大盤").put("baseline",q.ref);
         synchronized(layerLock){
             if(closed||attacks.get(a.member.code)!=a||!session(now()))return;
-            a.structure=dir;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=why;
+            a.structure=dir;a.contextDir=p!=0&&mid!=-p?p:0;a.structureTs=z+60;a.frozen=frozen;a.contextMetrics=r;a.structureReason=why;
+            AttackRules.Result preliminaryResult=AttackRules.evaluate(a.samples,a.baseline,a.contextDir,tick(q.price));
+            a.preliminary=preliminaryResult.preliminary;a.confidence=preliminaryResult.confidence;a.preliminaryTs=now();
             a.marketReason=marketKnown?"大盤環境已核":"大盤待核（個股獨立）";
             if(a.alertDir!=0&&a.alertDir!=dir){
                 journal(a,"REVOKE_STRUCTURE",new JSONObject().put("reason",why).put("structure_ts",a.structureTs));
@@ -203,7 +209,7 @@ final class ScoutPatrol implements AutoCloseable {
         synchronized(layerLock){
             if(closed||Thread.currentThread().isInterrupted()||now()>deadline||!session(now())||attacks.get(a.member.code)!=a)return;
             a.lastPrice=q.price;a.lastLots=q.lots;a.quoteTime=q.observed;
-            if(now()-a.structureTs>120)a.structure=0;
+            if(now()-a.structureTs>120){a.structure=0;a.contextDir=0;}
             AttackRules.Sample previous=a.samples.peekLast();
             if(previous!=null&&sample.lots<previous.lots){a.samples.clear();a.warmup.clear();attackInvalid(a,"累計量倒退｜重新取樣");return;}
             if(previous!=null&&(sample.time-previous.time<10||sample.lots==previous.lots&&sample.price==previous.price&&sample.bid==previous.bid&&sample.ask==previous.ask)){
@@ -220,9 +226,11 @@ final class ScoutPatrol implements AutoCloseable {
                 if(a.warmup.size()>=2){a.baseline=AttackRules.median(a.warmup);warmed=true;}
             }
             AttackRules.Result r=AttackRules.evaluate(a.samples,a.baseline,a.structure,tick(q.price));
-            int dir=warmed?0:r.direction;boolean noRoom=dir!=0&&room(q,dir)<2;if(noRoom)dir=0;
-            String why=dir!=0?"五檔、價格、結構已核":r.conflict?"五檔／價格／結構背離":r.intervals<2?"有效樣本不足":!Double.isFinite(r.heat)||warmed?"相對密度基準待成熟":r.heat<AttackRules.ENTER_HEAT?"成交密度未達":a.structure==0?a.structureReason:noRoom?"剩餘空間不足":"方向持續／價格位移不足";
-            JSONObject p=new JSONObject().put("reason",why).put("quote_ts",q.observed).put("trade_ts",tr.ts).put("received_ts",q.received).put("sample_ts",sampleTime).put("quote_time_precision",q.exactSeconds?"second":"minute").put("price",tr.price).put("lots",q.lots).put("bid5",q.bid).put("ask5",q.ask).put("source",q.url).put("trade_source",q.url+"/time-sales").put("structure",a.structure).put("structure_ts",a.structureTs).put("structure_reason",a.structureReason).put("market_context",a.marketReason).put("direction",dir).put("consistent",r.consistent).put("intervals",r.intervals).put("conflict",r.conflict).put("move_pct",r.move).put("sector",sectors.sector(a.symbol)).put("sector_asof",sectors.asof);
+            AttackRules.Result d=AttackRules.evaluate(a.samples,a.baseline,a.contextDir,tick(q.price));
+            a.preliminary=d.preliminary;a.confidence=d.confidence;a.preliminaryTs=now();
+            int dir=warmed||d.conflict?0:r.direction;boolean noRoom=dir!=0&&room(q,dir)<2;if(noRoom)dir=0;
+            String why=dir!=0?"五檔、價格、結構已核":(r.conflict||d.conflict)?"五檔／價格／結構背離":r.intervals<2?"有效樣本不足":!Double.isFinite(r.heat)||warmed?"相對密度基準待成熟":r.heat<AttackRules.ENTER_HEAT?"成交密度未達":a.structure==0?a.structureReason:noRoom?"剩餘空間不足":"方向持續／價格位移不足";
+            JSONObject p=new JSONObject().put("reason",why).put("quote_ts",q.observed).put("trade_ts",tr.ts).put("received_ts",q.received).put("sample_ts",sampleTime).put("quote_time_precision",q.exactSeconds?"second":"minute").put("price",tr.price).put("lots",q.lots).put("bid5",q.bid).put("ask5",q.ask).put("source",q.url).put("trade_source",q.url+"/time-sales").put("structure",a.structure).put("structure_ts",a.structureTs).put("structure_reason",a.structureReason).put("market_context",a.marketReason).put("direction",dir).put("preliminary_direction",a.preliminary).put("direction_evidence",a.confidence).put("context_direction",a.contextDir).put("consistent",r.consistent).put("intervals",r.intervals).put("conflict",r.conflict||d.conflict).put("move_pct",r.move).put("sector",sectors.sector(a.symbol)).put("sector_asof",sectors.asof);
             finite(p,"heat",r.heat);finite(p,"baseline_lots_per_second",a.baseline);finite(p,"imbalance",r.imbalance);
             finite(p,"snapshot_imbalance",sample.imbalance());
             a.reason=why;a.diagnostic=p;
@@ -236,7 +244,7 @@ final class ScoutPatrol implements AutoCloseable {
                 long cut=now();JSONObject original=new JSONObject(a.frozen.toString());
                 JSONArray ss=new JSONArray();for(AttackRules.Sample v:a.samples)ss.put(new JSONObject().put("sample_ts",v.time).put("price",v.price).put("cumulative_lots",v.lots).put("bid5",v.bid).put("ask5",v.ask));
                 p.put("route","DUAL_ATTACK").put("direction",dir).put("confirmed_ts",cut).put("reference_price",tr.price).put("samples",ss).put("direction_research",a.contextMetrics);
-                original.put("metrics",p).put("direction",dir).put("rule_version","DUAL-R2");
+                original.put("metrics",p).put("direction",dir).put("rule_version","DUAL-R3");
                 try(SQLiteDatabase db=history()){
                     ContentValues cv=new ContentValues();cv.put("kind","ATTACK");cv.put("symbol",a.symbol);cv.put("event_ts",cut);cv.put("created_ts",cut);cv.put("payload",original.toString());a.alertId=db.insertOrThrow("events",null,cv);
                 }
@@ -686,10 +694,10 @@ final class ScoutPatrol implements AutoCloseable {
             JSONObject a=new JSONObject().put("symbol",x.quote.symbol).put("lots",x.quote.lots).put("reason",x.reason).put("dom_watch",x.dom);
             if(x.metrics!=null)a.put("metrics",x.metrics);
             if(x.turnMetrics!=null){a.put("turn",x.turnMetrics);a.put("turn_saved",x.turnSaved);}
-            if(x.turnSaved)promote(x.quote,true,x.dom);
+            if(x.turnSaved)promote(x.quote,true,x.dom,x.turnMetrics);
             audit.put(a);
         }
-        for(Quote q:domQuotes)promote(q,false,ScoutRules.domLevel(q.bid,q.ask));
+        for(Quote q:domQuotes)promote(q,false,ScoutRules.domLevel(q.bid,q.ask),null);
         publishLayers();
         try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("unknown",unknown).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
         publish(valid==0?"Yahoo 無有效行情":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜未完成精查":"本輪完成｜雙層巡邏",valid>0);
