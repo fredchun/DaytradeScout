@@ -50,10 +50,22 @@ public class ScoutRulesTest {
   ScoutRules.RoundLease next=new ScoutRules.RoundLease(2,111000);c(next.valid(111000)&&!old.valid(111000)&&next.generation!=old.generation);
   c(ScoutRules.tradeMatchReason(160,120,158,false,155,142,100).isEmpty());
   c(ScoutRules.tradeMatchReason(160,120,158,false,159,142,100).equals("TRADE_OUTSIDE_RECEIPT_WINDOW"));
-  c(ScoutRules.tradeMatchReason(160,120,158,false,142,142,100).equals("TRADE_OUTSIDE_RECEIPT_WINDOW"));
+  c(ScoutRules.tradeMatchReason(160,120,158,false,142,142,100).isEmpty());
+  c(ScoutRules.tradeMatchReason(180,120,178,false,149,175,100).equals("TRADE_STALE_OR_WATERMARK"));
   c(ScoutRules.tradeMatchReason(160,120,158,true,155,142,100).equals("EXACT_QUOTE_TIME_MISMATCH"));
-  c(ScoutRules.tradeMatchReason(185,120,180,false,180,170,100).equals("MINUTE_QUOTE_WINDOW_MISMATCH"));
+  c(ScoutRules.tradeMatchReason(185,120,180,false,180,170,100).isEmpty());
+  c(ScoutRules.tradeMatchReason(190,180,188,false,175,183,100).isEmpty());
   c(ScoutRules.normalizedPriceChange(60.2,60.1)==-.1);
-  System.out.println("Scout threshold, MSO-V and R7.2 feed audit tests passed");
+  c(ScoutRules.attackAlive(146,100,100,false));c(ScoutRules.attackAlive(279,100,100,false));
+  c(!ScoutRules.attackAlive(280,100,279,false));c(ScoutRules.attackExit(280,100,279,false).equals("EXPIRED_TTL"));
+  c(!ScoutRules.attackAlive(146,100,100,true));c(ScoutRules.attackExit(146,100,100,true).equals("NO_PROGRESS"));
+  c(ScoutRules.attackExit(146,100,100,false).isEmpty());
+  c(ScoutRules.tradePriceMatch(54.1,54.2,54.1,54.3).equals("WITHIN_BOOK"));
+  c(ScoutRules.tradePriceMatch(23.8,23.75,23.7,23.75).equals("ONE_TICK"));
+  c(ScoutRules.tradePriceMatch(49.95,50.0,Double.NaN,Double.NaN).equals("ONE_TICK"));
+  c(ScoutRules.tradePriceMatch(50.1,50.0,Double.NaN,Double.NaN).equals("ONE_TICK"));
+  c(ScoutRules.tradePriceMatch(23.85,23.75,23.7,23.75).isEmpty());
+  c(ScoutRules.tradePriceMatch(23.77,23.75,23.7,23.8).isEmpty());
+  System.out.println("Scout threshold, MSO-V and R7.3 attack observation tests passed");
  }
 }

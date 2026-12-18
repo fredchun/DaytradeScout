@@ -17,7 +17,8 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7-direction-audit";
-    static final String SCHEDULER_REVISION="R7.2-feed-audit";
+    static final String SCHEDULER_REVISION="R7.3-attack-observation";
+    static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
     static boolean fresh(long now,long evidence,long age){return evidence>0&&now>=evidence&&age>=0&&now-evidence<=age;}
@@ -27,10 +28,28 @@ final class ScoutRules {
     static String tradeMatchReason(long cut,long observed,long received,boolean exact,long trade,long previousReceived,long watermark){
         if(observed<=0||observed>received||!fresh(cut,received,25))return "QUOTE_RECEIPT_STALE";
         if(!fresh(cut,trade,ATTACK_TRADE_MAX_SEC)||trade<=watermark)return "TRADE_STALE_OR_WATERMARK";
-        if(trade>received||trade<=previousReceived)return "TRADE_OUTSIDE_RECEIPT_WINDOW";
+        if(trade>received||previousReceived<=0||previousReceived>=received||trade<previousReceived-ATTACK_TRADE_MAX_SEC)return "TRADE_OUTSIDE_RECEIPT_WINDOW";
         if(exact){if(observed<=watermark||!fresh(cut,observed,ATTACK_TRADE_MAX_SEC)||Math.abs(trade-observed)>ATTACK_TRADE_MAX_SEC)return "EXACT_QUOTE_TIME_MISMATCH";}
-        else if(trade<observed||trade-observed>=60||received-observed>120)return "MINUTE_QUOTE_WINDOW_MISMATCH";
+        else if(received-observed>TURN_QUOTE_MAX_SEC)return "MINUTE_QUOTE_STALE";
         return "";
+    }
+    // Ordinary Taiwan stock price grid, integer cents.
+    static long tickCents(long p){return p<1000?1:p<5000?5:p<10000?10:p<50000?50:p<100000?100:500;}
+    static boolean validPrice(double p){return Double.isFinite(p)&&p>0&&Math.abs(p*100-Math.round(p*100))<1e-5&&Math.round(p*100)%tickCents(Math.round(p*100))==0;}
+    static String tradePriceMatch(double trade,double quote,double bid,double ask){
+        if(!validPrice(trade)||!validPrice(quote))return "";
+        long tr=Math.round(trade*100),q=Math.round(quote*100);
+        if(tr==q)return "EXACT_PRICE";
+        if(validPrice(bid)&&validPrice(ask)&&bid<=ask&&tr>=Math.round(bid*100)&&tr<=Math.round(ask*100))return "WITHIN_BOOK";
+        long lo=Math.min(tr,q),hi=Math.max(tr,q);
+        return hi-lo==tickCents(lo)?"ONE_TICK":"";
+    }
+    static boolean attackAlive(long now,long entered,long lastDirectionalProgress,boolean confirmed){
+        return entered>0&&now>=entered&&now-entered<ATTACK_TTL_SEC&&(!confirmed||activeFresh(now,lastDirectionalProgress));
+    }
+    static String attackExit(long now,long entered,long lastDirectionalProgress,boolean confirmed){
+        if(now-entered>=ATTACK_TTL_SEC)return "EXPIRED_TTL";
+        return confirmed&&!activeFresh(now,lastDirectionalProgress)?"NO_PROGRESS":"";
     }
     static double normalizedPriceChange(double before,double after){
         if(!Double.isFinite(before)||!Double.isFinite(after))return Double.NaN;
@@ -62,7 +81,7 @@ final class ScoutRules {
         if(ask>bid&&priceDir>0)return "賣多價漲";
         return "成交價格移動";
     }
-    static boolean activeFresh(long now,long last){return last>0&&now>=last&&now-last<=45;}
+    static boolean activeFresh(long now,long last){return last>0&&now>=last&&now-last<=CONFIRMED_PROGRESS_SEC;}
     static double volumeRate(long before,long after,long t0,long t1){return before>=0&&after>before&&t1>t0?(double)(after-before)/(t1-t0):Double.NaN;}
 
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
