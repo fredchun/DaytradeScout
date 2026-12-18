@@ -12,6 +12,28 @@ class OverlayBridge : public QObject {
     Q_OBJECT
 public:
     using QObject::QObject;
+    Q_INVOKABLE QString dashboardJson() const {
+#ifdef Q_OS_ANDROID
+        auto obj=QJniObject::callStaticObjectMethod<jstring>("org/fred/daytradescout/ScoutService","dashboardJson");
+        if(obj.isValid())return obj.toString();
+#endif
+        return QStringLiteral("{}");
+    }
+    Q_INVOKABLE void startDashboard(){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();if(ctx.isValid())ctx.callMethod<void>("startScoutDashboard");return {};});
+#endif
+    }
+    Q_INVOKABLE void openHistory(qint64 id,const QString &symbol,bool mtk){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([id,symbol,mtk]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto code=QJniObject::fromString(symbol);if(ctx.isValid())ctx.callMethod<void>("openScoutHistory","(JLjava/lang/String;Z)V",jlong(id),code.object<jstring>(),jboolean(mtk));return {};});
+#endif
+    }
+    Q_INVOKABLE void setSource(const QString &source){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([source]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(source);if(ctx.isValid())ctx.callMethod<void>("setScoutSource","(Ljava/lang/String;)V",val.object<jstring>());return {};});
+#endif
+    }
     Q_INVOKABLE void openOverlay() {
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {

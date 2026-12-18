@@ -9,6 +9,12 @@ public class ScoutService extends Service {
     static final String SHOW="org.fred.daytradescout.SHOW", STOP="org.fred.daytradescout.STOP";
     private FloatingWindow overlay;
     private ScoutPatrol patrol;
+    private static volatile String dashboard="{}";private static ScoutService instance;private static boolean dashboardVisible;
+    public static String dashboardJson(){return dashboard;}
+    static void setDashboardJson(String json){dashboard=json;}
+    static boolean dashboardVisible(){return dashboardVisible;}
+    static void setDashboardVisible(boolean visible){dashboardVisible=visible;if(instance!=null&&instance.overlay!=null)instance.overlay.setDashboardVisible(visible);}
+    @Override public void onCreate(){super.onCreate();instance=this;}
     // Reserved for verified live engine integration; currently no live producer.
     void publishSnapshot(ScoutStatus.Snapshot snapshot){
         new Handler(Looper.getMainLooper()).post(()->{if(overlay!=null)overlay.setSnapshot(snapshot);});
@@ -29,11 +35,12 @@ public class ScoutService extends Service {
             nb.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("當沖偵察機").setContentText("120秒巡邏｜唯讀雷達龍頭").setOngoing(true).setContentIntent(open).addAction(android.R.drawable.ic_menu_close_clear_cancel,"結束確認",stop);
             startForeground(103,nb.build());
             if(!Settings.canDrawOverlays(this)){stopSelf();return START_NOT_STICKY;}
-            if(overlay==null){try(android.database.sqlite.SQLiteDatabase db=ScoutPatrol.openHistory(this)){}overlay=new FloatingWindow(this,this::stopSelf);overlay.show();}
+            if(overlay==null){try(android.database.sqlite.SQLiteDatabase db=ScoutPatrol.openHistory(this)){}overlay=new FloatingWindow(this,this::stopSelf);overlay.show();overlay.setDashboardVisible(dashboardVisible);}
             if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
                 @Override public void active(java.util.Set<Long> ids){if(overlay!=null)overlay.setActive(ids);}
                 @Override public void pending(java.util.List<String> rows){if(overlay!=null)overlay.setPending(rows);}
+                @Override public void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){if(overlay!=null)overlay.setMetadata(counts,sectors);}
                 @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);}
             });patrol.start();}
         } catch(Exception e){
@@ -44,6 +51,7 @@ public class ScoutService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy(){
+        instance=null;dashboard="{}";
         if(patrol!=null){patrol.close();patrol=null;}
         if(overlay!=null){overlay.close();overlay=null;}
         if(Build.VERSION.SDK_INT>=24) stopForeground(STOP_FOREGROUND_REMOVE); else stopForeground(true);
