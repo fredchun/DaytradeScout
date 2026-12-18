@@ -269,6 +269,20 @@ public final class HistoryActivity extends Activity {
                 }catch(Exception ex){result=null;error=ex.getMessage();}
             }
             if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
+            // Retry a transient cross-source mismatch once, without relaxing verification.
+            if(result==null&&error!=null&&error.contains("PC_PRICE_DATE_UNVERIFIED")&&d.equals(day(now()))&&minute>=540&&minute<810){
+                try{
+                    Thread.sleep(1500);
+                    if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
+                    Feed feed=ScoutPatrol.captureLive(this,sym,source);
+                    JSONArray retry=bands(slice(feed.bars,d,feed.received,60));
+                    if(retry.length()==0)throw new IOException("無已完成1分K");
+                    long age=now()-time(retry.getJSONObject(retry.length()-1))-60;
+                    if(age<0||age>120)throw new IOException("即時行情過期 "+age+"秒");
+                    result=retry;label="PChome 1分K｜"+source+"量";
+                }catch(InterruptedException ex){Thread.currentThread().interrupt();return;}
+                catch(Exception ex){error=ex.getMessage();}
+            }
             if(result==null&&!(d.equals(day(t))&&z.getDayOfWeek().getValue()<=5&&minute>=540&&minute<810)){
                 try{
                     Feed feed=fetch(sym,"1m");
@@ -282,7 +296,7 @@ public final class HistoryActivity extends Activity {
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing()||generation!=lowerGeneration||event==null||event.id!=e.id)return;
                 if(data!=null){lowerBars=data;lowerLabel=title;}
-                else lowerLabel=lowerBars.length()>0?"已存1分K｜更新失敗":"1分K待核："+(fail==null?"來源暫無資料":fail);
+                else lowerLabel=lowerBars.length()>0?"已存1分K｜更新失敗":"1分K待核｜點標題重試："+(fail==null?"來源暫無資料":fail);
                 if(directionalEvent(event))updateInfo();
                 chart.invalidate();
             });
@@ -375,11 +389,11 @@ public final class HistoryActivity extends Activity {
             String trigger="DOM_WATCH".equals(m.optString("trigger_route"))?"五檔入池":pivot>0&&day(pivot).equals(day(e.cut))&&pivot<=e.cut?"種子拐點 "+dt(pivot).format(HMS):"種子拐點待核";
             return "\n"+trigger+"｜確認 "+dt(confirmed>0?confirmed:e.cut).format(HMS);
         }
-        return "\n拐點 "+(pivot>0&&day(pivot).equals(day(e.cut))&&pivot<=e.cut?dt(pivot).format(HMS):"待核")+"｜確認 "+dt(confirmed>0?confirmed:e.cut).format(HMS);
+        return "\n拐點 "+(pivot>0&&day(pivot).equals(day(e.cut))&&pivot<=e.cut?dt(pivot).format(HMS):"待核")+"｜拐點成立 "+dt(confirmed>0?confirmed:e.cut).format(HMS);
     }
     private String eventAngle(Event e,JSONObject m){
         double a=m.optDouble("turn_angle",m.optDouble("stock_angle",Double.NaN));
-        return (e.kind.equals("ATTACK")?"｜種子角 ":"｜")+(Double.isFinite(a)?String.format(Locale.TAIWAN,"%+.1f°",a):"待核");
+        return (e.kind.equals("ATTACK")?"｜種子角 ":"｜個股角 ")+(Double.isFinite(a)?String.format(Locale.TAIWAN,"%+.1f°",a):"待核");
     }
     private void updateInfo(){
         if(event==null)return;
@@ -546,6 +560,8 @@ public final class HistoryActivity extends Activity {
         pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+"_"+event.symbol+"_"+event.name.replaceAll("[^\\p{L}\\p{N}._-]","_")+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=EXPORT)return;try{if(result==RESULT_OK&&data!=null&&pendingCsv!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException("無法寫入");out.write(pendingCsv);}message("已匯出 "+pendingName);}}catch(Exception e){message("匯出失敗："+e.getMessage());}finally{pendingCsv=null;}}
+    @Override protected void onResume(){super.onResume();ScoutService.setDashboardVisible(true);}
+    @Override protected void onPause(){ScoutService.setDashboardVisible(false);super.onPause();}
     @Override protected void onDestroy(){lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
     private final class Chart extends View{
         private long lowerStart,lowerEnd;
@@ -605,7 +621,7 @@ public final class HistoryActivity extends Activity {
                 double base=num(event.original,"baseline"),mb=num(event.original,"market_baseline");
                 if(Double.isFinite(base)&&Double.isFinite(mb)&&mb>0){
                     JSONObject last=null;for(JSONObject b:rows(m)){long t=time(b)+300;double v=base*num(b,"c")/mb;if(t<start||t>end||v<lo||v>hi){last=null;continue;}float yy=y(v,lo,hi,top,bottom);if(last!=null&&time(b)-time(last)==300)line(c,x(time(last)+300),y(base*num(last,"c")/mb,lo,hi,top,bottom),x(t),yy,BLUE,2);p.setColor(BLUE);c.drawCircle(x(t),yy,dp(2),p);last=b;}
-                    ArrayList<JSONObject> mm=rows(m);for(int i=2;i<mm.size();i++){JSONObject aa=mm.get(i-2),bb=mm.get(i-1),cc=mm.get(i);if(time(bb)-time(aa)!=300||time(cc)-time(bb)!=300)continue;double s1=(num(bb,"c")-num(aa,"c"))/mb*100,s2=(num(cc,"c")-num(bb,"c"))/mb*100;if(s1*s2>=0)continue;long pivot=time(bb)+300,confirmed=time(cc)+300;double val=base*num(bb,"c")/mb;if((j==0&&confirmed>event.cut)||pivot<start||pivot>end||val<lo||val>hi)continue;double angle=Math.toDegrees(Math.atan(s2/.1)-Math.atan(s1/.1));text(c,String.format(Locale.TAIWAN,"%+.0f°",angle),Math.min(right-dp(26),x(pivot)+dp(3)),y(val,lo,hi,top,bottom)-dp(5),BLUE,10);}
+                    ArrayList<JSONObject> mm=rows(m);for(int i=2;i<mm.size();i++){JSONObject aa=mm.get(i-2),bb=mm.get(i-1),cc=mm.get(i);if(time(bb)-time(aa)!=300||time(cc)-time(bb)!=300)continue;double s1=(num(bb,"c")-num(aa,"c"))/mb*100,s2=(num(cc,"c")-num(bb,"c"))/mb*100;if(s1*s2>=0)continue;long pivot=time(bb)+300,confirmed=time(cc)+300;double val=base*num(bb,"c")/mb;if((j==0&&confirmed>event.cut)||pivot<start||pivot>end||val<lo||val>hi)continue;double angle=Math.toDegrees(Math.atan(s2/.1)-Math.atan(s1/.1));text(c,String.format(Locale.TAIWAN,"大盤%+.0f°",angle),Math.min(right-dp(26),x(pivot)+dp(3)),y(val,lo,hi,top,bottom)-dp(5),BLUE,10);}
                 }
                 if(event.cut>=start&&event.cut<=end){float xx=x(event.cut);line(c,xx,top,xx,volEnd,GOLD,1.5f);text(c,dt(event.cut).format(HMS),Math.min(right-dp(48),Math.max(left,xx-dp(24))),top+dp(11),GOLD,10);}
                 if(cursor!=null&&cursor>=start&&cursor<=end)line(c,x(cursor),top,x(cursor),volEnd,WHITE,1);
