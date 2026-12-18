@@ -13,6 +13,7 @@ public class ScoutService extends Service {
     public static String dashboardJson(){return dashboard;}
     static void setDashboardJson(String json){dashboard=json;}
     static boolean dashboardVisible(){return dashboardVisible;}
+    static void cycleIconOpacity(){if(instance!=null&&instance.overlay!=null)instance.overlay.cycleOpacity();}
     static void setDashboardVisible(boolean visible){dashboardVisible=visible;if(instance!=null&&instance.overlay!=null)instance.overlay.setDashboardVisible(visible);}
     @Override public void onCreate(){super.onCreate();instance=this;}
     // Reserved for verified live engine integration; currently no live producer.

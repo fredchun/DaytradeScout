@@ -34,6 +34,11 @@ public:
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([source]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(source);if(ctx.isValid())ctx.callMethod<void>("setScoutSource",val.object<jstring>());return {};});
 #endif
     }
+    Q_INVOKABLE void cycleIconOpacity(){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();if(ctx.isValid())ctx.callMethod<void>("cycleScoutIconOpacity");return {};});
+#endif
+    }
     Q_INVOKABLE void openOverlay() {
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {

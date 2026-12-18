@@ -33,7 +33,11 @@ public class ScoutActivity extends QtActivity {
             if(Settings.canDrawOverlays(this)) startOverlay();
             else Toast.makeText(this,"尚未取得浮窗權限",Toast.LENGTH_SHORT).show();
         }
+        handleStopRequest(getIntent());
     }
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);setIntent(intent);handleStopRequest(intent);}
+    private void handleStopRequest(Intent intent){if(intent!=null&&intent.getBooleanExtra("scout_confirm_stop",false)){intent.removeExtra("scout_confirm_stop");confirmExit(false);}}
+    public void cycleScoutIconOpacity(){ScoutService.cycleIconOpacity();}
     private void startOverlay() {
         try {
             Intent i=new Intent(this,ScoutService.class);
