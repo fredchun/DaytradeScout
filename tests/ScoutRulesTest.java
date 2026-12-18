@@ -48,6 +48,12 @@ public class ScoutRulesTest {
   c(ScoutRules.alertMinute(540)&&ScoutRules.alertMinute(719)&&!ScoutRules.alertMinute(720)&&!ScoutRules.alertMinute(810));
   ScoutRules.RoundLease old=new ScoutRules.RoundLease(1,1000);c(old.valid(1000)&&old.valid(110999)&&!old.valid(111000));old.cancel();c(!old.valid(1001));
   ScoutRules.RoundLease next=new ScoutRules.RoundLease(2,111000);c(next.valid(111000)&&!old.valid(111000)&&next.generation!=old.generation);
-  System.out.println("Scout threshold, MSO-V and R7.1 guarded-round tests passed");
+  c(ScoutRules.tradeMatchReason(160,120,158,false,155,142,100).isEmpty());
+  c(ScoutRules.tradeMatchReason(160,120,158,false,159,142,100).equals("TRADE_OUTSIDE_RECEIPT_WINDOW"));
+  c(ScoutRules.tradeMatchReason(160,120,158,false,142,142,100).equals("TRADE_OUTSIDE_RECEIPT_WINDOW"));
+  c(ScoutRules.tradeMatchReason(160,120,158,true,155,142,100).equals("EXACT_QUOTE_TIME_MISMATCH"));
+  c(ScoutRules.tradeMatchReason(185,120,180,false,180,170,100).equals("MINUTE_QUOTE_WINDOW_MISMATCH"));
+  c(ScoutRules.normalizedPriceChange(60.2,60.1)==-.1);
+  System.out.println("Scout threshold, MSO-V and R7.2 feed audit tests passed");
  }
 }

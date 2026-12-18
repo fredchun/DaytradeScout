@@ -28,8 +28,8 @@ final class PchomeMinute {
         void add(Tick t){h=Math.max(h,t.price);l=Math.min(l,t.price);c=t.price;raw=Math.addExact(raw,t.qty);}
     }
     static final class Snapshot {
-        final List<Tick> ticks;final long received;final long chartId;
-        Snapshot(List<Tick> t,long r,long id){ticks=t;received=r;chartId=id;}
+        final List<Tick> ticks;final long received;final long chartId;final String rawSummary;
+        Snapshot(List<Tick> t,long r,long id,String raw){ticks=t;received=r;chartId=id;rawSummary=raw;}
     }
     static final class Match {
         final int scale,mode,count;final long yahooLots,rawSum;
@@ -105,6 +105,22 @@ final class PchomeMinute {
         for(int j=0;j<12;j++){Sample s=samples.get(minute*60+5*j+(mode==1?5:0));if(s==null)return null;sum+=s.lots;}
         return sum;
     }
+    private static String hex(byte[] a,int from,int to){StringBuilder s=new StringBuilder();for(int i=from;i<to;i++){int b=a[i]&255;s.append(Character.forDigit(b>>4,16)).append(Character.forDigit(b&15,16));}return s.toString();}
+    // Diagnostic only: no acceptance thresholds changed; count the actual rejection causes.
+    static String diagnostics(List<Tick> ticks,List<Sample> samples,int receiptSecond){
+        if(ticks.isEmpty())return "PC_NO_TICKS";
+        int first=ticks.get(0).second,last=ticks.get(ticks.size()-1).second;
+        StringBuilder out=new StringBuilder("ticks=").append(ticks.size()).append(" first_s=").append(first).append(" last_s=").append(last).append(" received_s=").append(receiptSecond).append(" yahoo_samples=").append(samples.size());
+        for(int mode=0;mode<3;mode++){
+            TreeMap<Integer,long[]> bins=new TreeMap<>();for(Tick t:ticks){long[] b=bins.computeIfAbsent(bucket(t.second,mode),v->new long[2]);b[0]+=t.qty;b[1]=t.price;}
+            int eligible=0,missing=0,priceBad=0,priceOK=0,qty1=0,qty1000=0;HashSet<Integer> distinct=new HashSet<>();StringBuilder examples=new StringBuilder();
+            for(Sample s:samples){if(s.second%5!=0||s.second<first+5||s.second>last-5||receiptSecond-s.second>150)continue;eligible++;long[] b=bins.get(s.second);
+                if(b==null){missing++;continue;}if(b[1]!=s.price){priceBad++;if(examples.length()<220)examples.append(" [").append(s.second).append(" PC=").append(b[1]).append('/').append(b[0]).append(" Y=").append(s.price).append('/').append(s.lots).append(']');continue;}
+                priceOK++;distinct.add(s.price);if(b[0]==s.lots)qty1++;if(b[0]==s.lots*1000)qty1000++;
+            }
+            out.append(" mode=").append(mode).append(" eligible=").append(eligible).append(" missing=").append(missing).append(" price_bad=").append(priceBad).append(" price_ok=").append(priceOK).append(" distinct=").append(distinct.size()).append(" qty1=").append(qty1).append(" qty1000=").append(qty1000).append(examples);
+        }return out.toString();
+    }
     private static byte[] unzip(byte[] a,int from,int len)throws IOException{
         if(from<0||len<=0||from+len>a.length)throw new IOException("Msg46 gzip bounds");
         ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buf=new byte[32768];
@@ -125,7 +141,7 @@ final class PchomeMinute {
         if(n>MAX)throw new IOException("PChome packet size limit");return header+(int)n;
     }
     private static final class Protocol {
-        byte[] pending=new byte[0];long id=0;List<Tick> ticks;
+        byte[] pending=new byte[0];long id=0;List<Tick> ticks;String rawSummary="";
         void feed(byte[] msg,Ws ws)throws Exception{
             if(msg.length+pending.length>2*MAX)throw new IOException("PChome receive limit");
             byte[] a=Arrays.copyOf(pending,pending.length+msg.length);System.arraycopy(msg,0,a,pending.length,msg.length);
@@ -144,7 +160,7 @@ final class PchomeMinute {
                             at=-1;for(int i=pos+7;i+1<pos+n;i++)if(u8(a,i)==31&&u8(a,i+1)==139){at=i;break;}
                             if(at<0)throw new IOException("Msg46 gzip signature absent");len=pos+n-at;if(size<=0)size=25;
                         }
-                        ticks=decodeTicks(unzip(a,at,(int)len),size);return;
+                        byte[] raw=unzip(a,at,(int)len);rawSummary="packet_bytes="+n+" gzip_bytes="+len+" decoded_bytes="+raw.length+" record_size="+size+" date_field=ABSENT head_hex="+hex(raw,0,Math.min(raw.length,size*3))+" tail_hex="+hex(raw,Math.max(0,raw.length-size*3),raw.length);ticks=decodeTicks(raw,size);return;
                     }
                 }pos+=n;
             }
@@ -159,7 +175,7 @@ final class PchomeMinute {
             for(String q:queries){ws.text(q);Thread.sleep(180);}
             Protocol parser=new Protocol();
             while(System.currentTimeMillis()<deadline&&!Thread.currentThread().isInterrupted()){
-                byte[] msg=ws.binary();parser.feed(msg,ws);if(parser.ticks!=null)return new Snapshot(parser.ticks,System.currentTimeMillis()/1000,parser.id);
+                byte[] msg=ws.binary();parser.feed(msg,ws);if(parser.ticks!=null)return new Snapshot(parser.ticks,System.currentTimeMillis()/1000,parser.id,parser.rawSummary);
             }throw new IOException("PChome Msg46 timeout");
         }
     }

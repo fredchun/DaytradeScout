@@ -14,6 +14,8 @@ public class PchomeMinuteTest {
   PchomeMinute.Match m=PchomeMinute.verify(ticks,samples,32463);c(m.scale==1000&&m.mode==0&&m.count==3&&m.yahooLots==18);
   boolean refused=false;try{PchomeMinute.verify(ticks,Arrays.asList(new PchomeMinute.Sample(32405,10100,3),samples.get(1),samples.get(2)),32463);}catch(java.io.IOException e){refused=true;}c(refused);
   Map<Integer,PchomeMinute.Sample> map=new HashMap<>();for(int i=0;i<12;i++)map.put(32400+i*5,new PchomeMinute.Sample(32400+i*5,10000,i+1));c(PchomeMinute.yahooMinute(map,540,0)==78);map.remove(32405);c(PchomeMinute.yahooMinute(map,540,0)==null);c(PchomeMinute.yahooMinute(map,540,2)==null);
+  String diag=PchomeMinute.diagnostics(ticks,samples,32463);c(diag.contains("price_ok=3")&&diag.contains("qty1000=3"));
+  c(PchomeMinute.diagnostics(ticks,Collections.emptyList(),32463).contains("eligible=0"));
   System.out.println("PChome raw trade sums, closed bars, cross-check, Yahoo coverage PASS");
  }
 }

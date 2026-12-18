@@ -1,5 +1,11 @@
 # DayTradeScout｜當沖偵察機 R1.0 development
 
+## R7.2 資料核驗（12/18 盤中實測修正）
+- 分鐘級 Yahoo 報價不是 :00 秒成交。ATTACK 使用報價時間精度、前後 receipt、累計量增量及真實成交秒數；只選本次 receipt 之前最後一筆成交，並核對價格，不從過去任意挑吻合成交、不用 receipt 假造交易時間。30秒成交時效、25秒 receipt 時效、45秒進展、180秒總期限不改。
+- Msg46 無日期欄位；仍維持原有價格／數量驗證門檻。失敗時保存封包頭尾原始 hex、解壓長度、record size、前10根 OHLC、三種五秒桶比對明細（缺桶、價格、數量）。未取得實機原始 payload 前不猜測欄位或放寬核合。
+- 五檔價差以整數分換算，保留跨跳動級距實際價差；分開顯示 ATTACK_EXIT，保存失敗原因及大盤來源錯誤。策略方向、來源、SQLite schema、簽章不變。
+- 本修訂僅改善資料對齊及可診斷性，是否恢復所有 Msg46 標的與實際 ATTACK 確認仍須真實盤中驗證。
+
 ## R7.1 調度稽核（R7 策略不重寫）
 - Qt C++ ScoutEngine 是未接手機巡邏的純 TURN 粗篩與調度基礎；Android 由 ScoutPatrol.java 單一即時引擎執行 TURN/ATTACK。不得再造第二套 ATTACK。
 - C++ 必須提供經核實交易日期；09:00 至 13:30 前、週一至週五才允許啟動/掃描。120秒調度、105秒 watchdog；每次 begin 產生唯一 generation，finish/isCurrent 必須帶 token。stop/timeout 撤銷 token 並要求外部 worker 取消；外部未來接入時必須在寫入前核驗 token，不得任由舊工作覆蓋新資料。

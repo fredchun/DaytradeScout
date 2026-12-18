@@ -17,12 +17,27 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7-direction-audit";
-    static final String SCHEDULER_REVISION="R7.1-guarded-round";
+    static final String SCHEDULER_REVISION="R7.2-feed-audit";
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
     static boolean fresh(long now,long evidence,long age){return evidence>0&&now>=evidence&&age>=0&&now-evidence<=age;}
     static boolean turnQuoteFresh(long cut,long observed,long watermark){return observed>watermark&&fresh(cut,observed,TURN_QUOTE_MAX_SEC);}
     static boolean attackFresh(long cut,long observed,long received,long trade,long watermark){return observed>watermark&&trade>watermark&&observed<=received&&fresh(cut,observed,ATTACK_TRADE_MAX_SEC)&&fresh(cut,trade,ATTACK_TRADE_MAX_SEC)&&fresh(cut,received,25)&&Math.abs(trade-observed)<=ATTACK_TRADE_MAX_SEC;}
+    // A minute-only quote is an interval, not a trade at :00. Receipt time is not a trade timestamp.
+    static String tradeMatchReason(long cut,long observed,long received,boolean exact,long trade,long previousReceived,long watermark){
+        if(observed<=0||observed>received||!fresh(cut,received,25))return "QUOTE_RECEIPT_STALE";
+        if(!fresh(cut,trade,ATTACK_TRADE_MAX_SEC)||trade<=watermark)return "TRADE_STALE_OR_WATERMARK";
+        if(trade>received||trade<=previousReceived)return "TRADE_OUTSIDE_RECEIPT_WINDOW";
+        if(exact){if(observed<=watermark||!fresh(cut,observed,ATTACK_TRADE_MAX_SEC)||Math.abs(trade-observed)>ATTACK_TRADE_MAX_SEC)return "EXACT_QUOTE_TIME_MISMATCH";}
+        else if(trade<observed||trade-observed>=60||received-observed>120)return "MINUTE_QUOTE_WINDOW_MISMATCH";
+        return "";
+    }
+    static double normalizedPriceChange(double before,double after){
+        if(!Double.isFinite(before)||!Double.isFinite(after))return Double.NaN;
+        // Taiwan ordinary-stock quote grid is denominated in integer cents.
+        // Keep the real delta across tick-size boundaries; do not round it to the final price tier.
+        return (Math.round(after*100)-Math.round(before*100))/100.0;
+    }
     static boolean alertMinute(int minute){return minute>=540&&minute<720;}
     static final class RoundLease {
         final long generation,startMs,deadlineMs;volatile boolean cancelled;

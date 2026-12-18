@@ -192,9 +192,17 @@ final class ScoutPatrol implements AutoCloseable {
             if(trades.isEmpty())throw new IOException("無新成交證據");return trades;
         }finally{if(cn!=null)cn.disconnect();}
     }
-    private static Trade latestTrade(Quote q,long watermark)throws Exception{
-        Trade v=tradeRows(q).lastEntry().getValue();
-        if(!ScoutRules.attackFresh(now(),q.observed,q.received,v.ts,watermark)||Math.abs(v.price-q.price)>1e-6)throw new IOException("成交與五檔快照未吻合");
+    private static Trade latestTrade(Quote q,Quote previous,long watermark,JSONObject evidence)throws Exception{
+        TreeMap<Long,Trade> rows=tradeRows(q);Map.Entry<Long,Trade> match=rows.floorEntry(q.received);
+        Trade latest=rows.lastEntry().getValue();
+        evidence.put("latest_trade_ts",latest.ts).put("latest_trade_price",latest.price).put("match_cut_ts",q.received);
+        if(previous==null||q.received<=previous.received||q.lots<=previous.lots)throw new IOException("NO_NEW_QUOTE_VOLUME");
+        evidence.put("previous_received_ts",previous.received).put("cumulative_lots_delta",q.lots-previous.lots);
+        if(match==null)throw new IOException("NO_TRADE_BEFORE_QUOTE_RECEIPT");
+        Trade v=match.getValue();evidence.put("candidate_trade_ts",v.ts).put("candidate_trade_price",v.price).put("candidate_trade_lots",v.lots);
+        String why=ScoutRules.tradeMatchReason(now(),q.observed,q.received,q.exactSeconds,v.ts,previous.received,watermark);
+        if(!why.isEmpty())throw new IOException(why);
+        if(Math.round(v.price*100)!=Math.round(q.price*100))throw new IOException("TRADE_QUOTE_PRICE_MISMATCH");
         return v;
     }
     static HistoryActivity.Feed captureLive(Context context,String symbol,String source)throws Exception{
@@ -208,6 +216,7 @@ final class ScoutPatrol implements AutoCloseable {
             return feed;
         }
     }
+    private static final class FeedFailure extends IOException{final JSONObject diagnostic;FeedFailure(String reason,JSONObject d){super(reason);diagnostic=d;}}
     private HistoryActivity.Feed minuteFeed(Quote q,String source,long deadline)throws Exception{
         PchomeMinute.Snapshot pc=PchomeMinute.fetch(q.member.code,deadline*1000);
         TreeMap<Long,Trade> trades=tradeRows(q);
@@ -224,7 +233,11 @@ final class ScoutPatrol implements AutoCloseable {
         }
         PchomeMinute.Match match;String verifyError="";
         try{match=PchomeMinute.verify(pc.ticks,recent,second);}
-        catch(IOException e){verifyError=e.getMessage();match=PchomeMinute.verifyPrice(pc.ticks,recent,second);}
+        catch(IOException e){verifyError=e.getMessage();try{match=PchomeMinute.verifyPrice(pc.ticks,recent,second);}catch(IOException priceError){
+            JSONObject diag=new JSONObject().put("symbol",q.symbol).put("quote_date",day(q.observed)).put("received_date",d).put("pc_received_ts",pc.received).put("pc_date_field","ABSENT").put("chart_id",pc.chartId).put("unit_error",verifyError).put("price_error",priceError.getMessage()).put("raw_summary",pc.rawSummary).put("bucket_diagnostics",PchomeMinute.diagnostics(pc.ticks,recent,second));
+            JSONArray sampleBars=new JSONArray();for(PchomeMinute.Bar b:PchomeMinute.aggregate(pc.ticks,second)){if(sampleBars.length()>=10)break;sampleBars.put(new JSONObject().put("minute",b.minute).put("o",b.o/100.0).put("h",b.h/100.0).put("l",b.l/100.0).put("c",b.c/100.0).put("raw_qty",b.raw));}diag.put("first_closed_bars",sampleBars);
+            throw new FeedFailure("PC_PRICE_DATE_UNVERIFIED "+priceError.getMessage(),diag);
+        }}
         TreeMap<Integer,PchomeMinute.Sample> cached=cacheSamples(q.symbol,d,recent);
         JSONArray bars=new JSONArray();int known=0;
         for(PchomeMinute.Bar b:PchomeMinute.aggregate(pc.ticks,second)){
@@ -251,7 +264,7 @@ final class ScoutPatrol implements AutoCloseable {
     private static double best(BookSide s){JSONObject b=s==null?null:s.levels.optJSONObject(0);return b==null?Double.NaN:b.optDouble("price",Double.NaN);}
     private static double near(BookSide s){if(s==null||s.total<=0)return Double.NaN;long n=0;for(int i=0;i<2;i++){JSONObject b=s.levels.optJSONObject(i);if(b!=null)n+=b.optLong("lots");}return (double)n/s.total;}
     private static JSONObject bookEvidence(Quote q)throws JSONException{
-        JSONObject o=new JSONObject().put("quote_ts",q.observed).put("received_ts",q.received).put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
+        JSONObject o=new JSONObject().put("quote_ts",q.observed).put("quote_time_precision",q.exactSeconds?"SECOND":"MINUTE").put("received_ts",q.received).put("bid5",q.bid==null?JSONObject.NULL:q.bid).put("ask5",q.ask==null?JSONObject.NULL:q.ask);
         if(q.bids!=null)o.put("bids",q.bids.levels);if(q.asks!=null)o.put("asks",q.asks.levels);
         finite(o,"best_bid",best(q.bids));finite(o,"best_ask",best(q.asks));finite(o,"near_bid",near(q.bids));finite(o,"near_ask",near(q.asks));return o;
     }
@@ -275,7 +288,7 @@ final class ScoutPatrol implements AutoCloseable {
         if(closed)return;handler.postDelayed(this,15000);long t=now();
         for(Attack a:attacks.values()){
             if(!session(t)||t-a.entered>180||!ScoutRules.activeFresh(t,a.lastProgress)){
-                if(!a.running){a.running=true;String why=!session(t)?"OFF_SESSION":"EXPIRED";domPool.submit(()->{try{finishAttack(a,why);}finally{a.running=false;}});}continue;
+                if(!a.running){a.running=true;String why=!session(t)?"OFF_SESSION":t-a.entered>180?"TTL_180_SECONDS":"NO_PROGRESS_45_SECONDS";domPool.submit(()->{try{finishAttack(a,why);}finally{a.running=false;}});}continue;
             }
             if(a.running||broadSymbols.containsKey(a.member.code)||t-a.lastCheck<15)continue;
             a.running=true;a.lastCheck=t;
@@ -284,11 +297,12 @@ final class ScoutPatrol implements AutoCloseable {
         activeChanged();
     }};
     private void persistAttack(Attack a,String type,JSONObject evidence)throws Exception{
-        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",a.entered);v.put("finished_ts",now());v.put("payload",new JSONObject().put("type",type).put("decisions",new JSONArray().put(new JSONObject().put("symbol",a.symbol).put("reason",type).put("metrics",evidence).put("attack_entered_ts",a.entered).put("seed_id",a.seedId).put("attack_event_id",a.eventId))).toString());db.insertOrThrow("patrol_audit",null,v);}
+        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",a.entered);v.put("finished_ts",now());v.put("payload",new JSONObject().put("type",type).put("volume_source",a.source).put("scheduler_revision",ScoutRules.SCHEDULER_REVISION).put("decisions",new JSONArray().put(new JSONObject().put("symbol",a.symbol).put("reason",type).put("metrics",evidence).put("attack_entered_ts",a.entered).put("seed_id",a.seedId).put("attack_event_id",a.eventId))).toString());db.insertOrThrow("patrol_audit",null,v);}
     }
     private void finishAttack(Attack a,String why){
         if(!attacks.remove(a.symbol,a))return;
-        try{JSONObject evidence=new JSONObject().put("route",a.route).put("state","EXIT").put("reason",why).put("seed_id",a.seedId).put("attack_event_id",a.eventId).put("samples",a.samples);
+        try{JSONObject counts=new JSONObject();for(int i=0;i<a.samples.length();i++){JSONObject s=a.samples.optJSONObject(i);if(s==null)continue;String stage=s.optString("stage");if(!stage.isEmpty())counts.put(stage,counts.optInt(stage)+1);}
+        JSONObject evidence=new JSONObject().put("route",a.route).put("state","EXIT").put("reason",why).put("seed_id",a.seedId).put("attack_event_id",a.eventId).put("sample_counts",counts).put("samples",a.samples);
             persistAttack(a,"ATTACK_EXIT",evidence);
         }catch(Exception e){Log.e("DayTradeScout","ATTACK證據保存待核 "+shortError(e),e);}activeChanged();
     }
@@ -297,22 +311,23 @@ final class ScoutPatrol implements AutoCloseable {
         if(!attackCurrent(a,now()))return;
         Quote q=quote(a.member);if(!attackCurrent(a,now())||!q.symbol.equals(a.symbol))return;
         JSONObject sample=bookEvidence(q).put("quote_price",q.price).put("cumulative_lots",q.lots);
-        if(a.previousBook!=null){finite(sample,"best_bid_change",best(q.bids)-best(a.previousBook.bids));finite(sample,"best_ask_change",best(q.asks)-best(a.previousBook.asks));}a.previousBook=q;
-        Trade tr;try{tr=latestTrade(q,watermark);}catch(Exception ex){sample.put("stage","TRADE_WAIT").put("reason",shortError(ex));a.samples.put(sample);persistAttack(a,"ATTACK_SAMPLE",sample);if(now()-a.lastProgress>45)finishAttack(a,"TRADE_WAIT");return;}
-        long cut=now();if(!attackCurrent(a,cut)||tr.ts<a.entered||!ScoutRules.attackFresh(cut,q.observed,q.received,tr.ts,watermark))return;
+        Quote priorBook=a.previousBook;
+        if(priorBook!=null){finite(sample,"best_bid_change",ScoutRules.normalizedPriceChange(best(priorBook.bids),best(q.bids)));finite(sample,"best_ask_change",ScoutRules.normalizedPriceChange(best(priorBook.asks),best(q.asks)));}a.previousBook=q;
+        Trade tr;try{tr=latestTrade(q,priorBook,watermark,sample);}catch(Exception ex){sample.put("stage","TRADE_WAIT").put("reason",shortError(ex));a.samples.put(sample);persistAttack(a,"ATTACK_SAMPLE",sample);if(now()-a.lastProgress>45)finishAttack(a,"TRADE_WAIT");return;}
+        long cut=now();if(!attackCurrent(a,cut)||tr.ts<a.entered||!ScoutRules.tradeMatchReason(cut,q.observed,q.received,q.exactSeconds,tr.ts,priorBook.received,watermark).isEmpty())return;
         if(a.previous!=null&&(q.ref!=a.previous.ref||tr.ts<=a.lastTrade||q.lots<=a.previous.lots)){sample.put("stage","NO_NEW_TRADE");a.samples.put(sample);persistAttack(a,"ATTACK_SAMPLE",sample);if(cut-a.lastProgress>45)finishAttack(a,"NO_NEW_TRADE");return;}
         int movement=a.previous==null?0:ScoutRules.priceDirection(a.prices.get(a.prices.size()-1),tr.price);
         sample.put("stage","TRADE_VERIFIED").put("trade_ts",tr.ts).put("trade_price",tr.price).put("trade_lots",tr.lots);
         if(a.previous!=null){double rate=ScoutRules.volumeRate(a.previous.lots,q.lots,a.lastTrade,tr.ts);finite(sample,"lots_per_sec",rate);finite(sample,"recent_density_ratio",a.previousRate>0?rate/a.previousRate:Double.NaN);a.previousRate=rate;if(q.bid!=null&&q.ask!=null)sample.put("pattern",ScoutRules.bookPattern(q.bid,q.ask,movement,true));}
         a.samples.put(sample);persistAttack(a,"ATTACK_SAMPLE",sample);a.prices.add(tr.price);a.totals.add(q.lots);a.previous=q;a.lastTrade=tr.ts;
-        if(movement!=0)a.lastProgress=tr.ts;
+        if(a.prices.size()==1||movement!=0)a.lastProgress=tr.ts;
         if(a.eventId>0){if(movement==-a.direction)finishAttack(a,"DIRECTION_REVOKED");else if(!ScoutRules.activeFresh(cut,a.lastProgress)||room(q,a.direction)<2)finishAttack(a,"ATTACK_FADED");return;}
         int n=a.prices.size();if(n<3)return;
         int d=ScoutRules.priceDirection(a.prices.get(n-2),a.prices.get(n-1));
         if(d==0||ScoutRules.priceDirection(a.prices.get(n-3),a.prices.get(n-2))!=d)return;
         int threshold=ScoutRules.minimum(minute(cut));if(q.lots<threshold||room(q,d)<2)return;
-        HistoryActivity.Feed stock=minuteFeed(q,a.source,now()+15);
-        cut=now();if(!attackCurrent(a,cut)||!ScoutRules.attackFresh(cut,q.observed,q.received,tr.ts,watermark))return;
+        HistoryActivity.Feed stock;try{stock=minuteFeed(q,a.source,now()+15);}catch(FeedFailure ex){JSONObject failed=new JSONObject().put("stage","PC_VERIFY_WAIT").put("reason",ex.getMessage()).put("diagnostic",ex.diagnostic);a.samples.put(failed);persistAttack(a,"ATTACK_SAMPLE",failed);return;}
+        cut=now();if(!attackCurrent(a,cut)||!ScoutRules.tradeMatchReason(cut,q.observed,q.received,q.exactSeconds,tr.ts,priorBook.received,watermark).isEmpty())return;
         JSONArray sb=HistoryActivity.bands(HistoryActivity.slice(stock.bars,day(cut),stock.received,60));
         TreeMap<Long,JSONObject> s=map(sb);if(s.size()<2)return;
         long last=s.lastKey();JSONObject k=s.get(last),prev=s.get(last-60);
@@ -577,10 +592,11 @@ final class ScoutPatrol implements AutoCloseable {
         }
         publish(lease,"行情 "+valid+"/"+total+"｜達量 "+qualified+"｜進入精查",valid>0);
         HashSet<String> indexes=new HashSet<>();for(Quote q:candidates)indexes.add(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII");for(Attack a:attacks.values())indexes.add(a.symbol.endsWith(".TWO")?"^TWOII":"^TWII");
-        ArrayList<String> ix=new ArrayList<>(indexes);ArrayList<Callable<HistoryActivity.Feed>> idxTasks=new ArrayList<>();for(String sym:ix)idxTasks.add(()->{try{requireRound(lease);return HistoryActivity.fetch(sym,"5m");}catch(Exception e){return null;}});
+        ArrayList<String> ix=new ArrayList<>(indexes);java.util.concurrent.ConcurrentHashMap<String,String> marketErrors=new java.util.concurrent.ConcurrentHashMap<>();ArrayList<Callable<HistoryActivity.Feed>> idxTasks=new ArrayList<>();for(String sym:ix)idxTasks.add(()->{try{requireRound(lease);return HistoryActivity.fetch(sym,"5m");}catch(Exception e){marketErrors.put(sym,shortError(e));return null;}});
         List<Future<HistoryActivity.Feed>> idx=pool.invokeAll(idxTasks,Math.max(1,Math.min(20,deadline-now())),TimeUnit.SECONDS);
         requireRound(lease);for(int i=0;i<idx.size();i++)if(!idx.get(i).isCancelled()){HistoryActivity.Feed f=idx.get(i).get();if(f!=null){markets.put(ix.get(i),f);marketCache.put(ix.get(i),f);JSONArray a=HistoryActivity.slice(f.bars,day(now()),f.received,300);double ref=HistoryActivity.previous(f.bars,day(now()));if(a.length()>0&&Double.isFinite(ref)&&ref>0){String s=String.format(Locale.TAIWAN,"%+.2f%%",(close(a.optJSONObject(a.length()-1))/ref-1)*100);marketText=marketText.replace(ix.get(i).equals("^TWII")?"加權待核":"櫃買待核",(ix.get(i).equals("^TWII")?"加權 ":"櫃買 ")+s);}}}
-        ArrayList<Callable<Check>> jobs=new ArrayList<>();for(Quote q:candidates)jobs.add(()->{boolean owned=false;try{requireRound(lease);if(broadSymbols.putIfAbsent(q.member.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");owned=true;if(attacks.containsKey(q.symbol))throw new IOException("ATTACK_ACTIVE");return analyse(q,markets.get(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII"),deadline,source,lease);}catch(Exception e){Check x=new Check();x.quote=q;x.reason="精查待核 "+shortError(e);return x;}finally{if(owned)broadSymbols.remove(q.member.code,lease);}});
+        for(int i=0;i<idx.size();i++)if(idx.get(i).isCancelled())marketErrors.put(ix.get(i),"MIS_TIMEOUT");
+        ArrayList<Callable<Check>> jobs=new ArrayList<>();for(Quote q:candidates)jobs.add(()->{boolean owned=false;try{requireRound(lease);if(broadSymbols.putIfAbsent(q.member.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");owned=true;if(attacks.containsKey(q.symbol))throw new IOException("ATTACK_ACTIVE");return analyse(q,markets.get(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII"),deadline,source,lease);}catch(Exception e){Check x=new Check();x.quote=q;x.reason="精查待核 "+shortError(e);if(e instanceof FeedFailure)x.metrics=((FeedFailure)e).diagnostic;return x;}finally{if(owned)broadSymbols.remove(q.member.code,lease);}});
         List<Future<Check>> results=pool.invokeAll(jobs,Math.max(1,deadline-now()),TimeUnit.SECONDS);
         requireRound(lease);for(int i=0;i<results.size();i++){
             Future<Check> f=results.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",candidates.get(i).symbol).put("reason","ANALYSIS_TIMEOUT"));continue;}
@@ -590,8 +606,9 @@ final class ScoutPatrol implements AutoCloseable {
             if(x.turnMetrics!=null){a.put("turn",x.turnMetrics);a.put("turn_saved",x.turnSaved);a.put("turns",x.turns);}
             audit.put(a);
         }
-        requireRound(lease);domConfirmed=0;for(Attack a:attacks.values())if(a.eventId>0)domConfirmed++;
-        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("unknown",unknown).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
+        requireRound(lease);JSONObject failures=new JSONObject();for(int i=0;i<audit.length();i++){JSONObject item=audit.getJSONObject(i);String why=item.optString("reason"),key=why.contains("PC_PRICE_DATE_UNVERIFIED")?"PC_PRICE_DATE_UNVERIFIED":why.contains("交易日待核")?"DATE_UNVERIFIED":why.contains("無已完成1分K")||why.contains("1分K缺資料")?"NO_COMPLETED_1M":why.contains("報價時間差")||why.contains("QUOTE_STALE")?"QUOTE_STALE":why.contains("1分K過期")?"STOCK_BAR_STALE":"";if(!key.isEmpty())failures.put(key,failures.optInt(key)+1);}
+        domConfirmed=0;for(Attack a:attacks.values())if(a.eventId>0)domConfirmed++;
+        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("unknown",unknown).put("failure_counts",failures).put("market_errors",new JSONObject(marketErrors)).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
         publish(lease,valid==0?"本輪無新廣域報價":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜動態偵察獨立運作":"本輪完成｜ATTACK "+attacks.size()+"檔",valid>0);
     }
     @Override public void close(){closed=true;ScoutRules.RoundLease lease=activeRound;if(lease!=null)lease.cancel();activeRound=null;++roundGeneration;Thread worker=roundWorker;if(worker!=null)worker.interrupt();handler.removeCallbacksAndMessages(null);controller.shutdownNow();pool.shutdownNow();domPool.shutdownNow();attacks.clear();marketCache.clear();}

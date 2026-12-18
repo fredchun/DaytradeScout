@@ -423,8 +423,9 @@ public final class HistoryActivity extends Activity {
     private void audit(){
         if(db==null)return;StringBuilder out=new StringBuilder();
         try(Cursor c=db.rawQuery("SELECT started_ts,finished_ts,payload FROM patrol_audit WHERE payload NOT LIKE '%\"type\":\"ATTACK_SAMPLE\"%' ORDER BY id DESC LIMIT 3",null)){
-            while(c.moveToNext()){JSONObject a=new JSONObject(c.getString(2));out.append(stamp(c.getLong(0))).append(" ～ ").append(dt(c.getLong(1)).format(HMS)).append('\n').append("龍頭 ").append(a.optInt("total")).append("｜有效 ").append(a.optInt("valid")).append("｜達量 ").append(a.optInt("qualified")).append("｜精查 ").append(a.optInt("analysed")).append('\n');
-                out.append("成交量 ").append(a.optString("volume_source","舊版")).append("｜1分K ").append(a.optInt("stock_ready")).append("｜新拐點 ").append(a.optInt("turn_count")).append('\n');
+            while(c.moveToNext()){JSONObject a=new JSONObject(c.getString(2));out.append(stamp(c.getLong(0))).append(" ～ ").append(dt(c.getLong(1)).format(HMS)).append('\n');
+                if("ATTACK_EXIT".equals(a.optString("type")))out.append("攻擊層退出｜成交量 ").append(a.optString("volume_source","未記錄")).append('\n');else {out.append("龍頭 ").append(a.optInt("total")).append("｜有效 ").append(a.optInt("valid")).append("｜達量 ").append(a.optInt("qualified")).append("｜精查 ").append(a.optInt("analysed")).append('\n');
+                out.append("成交量 ").append(a.optString("volume_source","舊版")).append("｜1分K ").append(a.optInt("stock_ready")).append("｜新拐點 ").append(a.optInt("turn_count")).append('\n');if(a.has("failure_counts"))out.append("資料失敗統計 ").append(a.optJSONObject("failure_counts")).append('\n');if(a.has("market_errors"))out.append("大盤來源待核 ").append(a.optJSONObject("market_errors")).append('\n');}
                 for(JSONObject item:rows(a.optJSONArray("decisions")==null?new JSONArray():a.optJSONArray("decisions"))){
                     out.append(item.optString("symbol")).append("  ").append(item.has("lots")?item.optLong("lots")+"張  ":"").append(item.optString("reason"));
                     JSONObject turn=item.optJSONObject("turn");if(turn!=null)out.append("｜個股拐角 ").append(String.format(Locale.TAIWAN,"%+.1f°",turn.optDouble("stock_angle"))).append(item.optBoolean("turn_saved")?" 已存":" 已記錄");
