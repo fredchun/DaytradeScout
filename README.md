@@ -1,3 +1,6 @@
+## R7.2.1 版本顯示
+啟動器與 Android 套件使用 CMake PROJECT_VERSION，歷史頁讀取套件 versionName，CI 核對 APK versionName 並同步 build-info 與發布標題。固定下載檔名、發布 tag、套件 ID 與簽章保留，versionCode 由102增至103。策略版本及證據資料庫不變。後續更新需同步遞增 PROJECT_VERSION 與 versionCode。
+
 # DayTradeScout｜當沖偵察機 R1.0 development
 
 ## R7.2 股名顯示修正

@@ -44,6 +44,7 @@ int main(int argc,char **argv){
     QGuiApplication app(argc,argv);
     QCoreApplication::setOrganizationName("Fred");
     QCoreApplication::setApplicationName("DayTradeScout");
+    QCoreApplication::setApplicationVersion(QStringLiteral(SCOUT_APP_VERSION));
     Scout::ScoutRepository repo;
     const auto path=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/DayTradeScout.db";
     const bool ok=repo.open(path);

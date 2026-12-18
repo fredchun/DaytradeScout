@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Window
 Window {
     width: 360; height: 230; visible: true; color: "#141414"
-    title: "當沖偵察機 R1.0"
+    title: "當沖偵察機 R" + Qt.application.version
     Component.onCompleted: if (Qt.platform.os === "android") Qt.callLater(function() { overlayBridge.openOverlay() })
     Rectangle {
         anchors.fill: parent; anchors.margins: 10
@@ -11,7 +11,7 @@ Window {
             anchors.centerIn: parent; width: parent.width - 24; spacing: 12
             Text { text: "當沖偵察機｜浮窗啟動器"; color: "#e7c98d"; font.pixelSize: 18; width: parent.width; wrapMode: Text.Wrap }
             Text { text: dbStatus; color: "#f1e5d2"; font.pixelSize: 13; width: parent.width; wrapMode: Text.Wrap }
-            Text { text: "R1.0｜120秒龍頭巡邏"; color: "#c8a56a"; font.pixelSize: 13 }
+            Text { text: "R" + Qt.application.version + "｜120秒龍頭巡邏"; color: "#c8a56a"; font.pixelSize: 13 }
             Rectangle {
                 width: parent.width; height: 44; radius: 4; color: "#30271e"; border.color: "#c8a56a"
                 Text { anchors.centerIn: parent; text: "開啟浮動小雷達"; color: "#efd39b"; font.pixelSize: 17 }
