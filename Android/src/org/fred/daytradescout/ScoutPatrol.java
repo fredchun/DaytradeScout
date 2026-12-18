@@ -16,7 +16,7 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void tracking(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -742,6 +742,18 @@ final class ScoutPatrol implements AutoCloseable {
         for(int i=0;i<audit.length();i++){JSONObject row=audit.getJSONObject(i),metrics=row.optJSONObject("metrics");if(metrics!=null&&metrics.has("market_context_fresh")&&!metrics.optBoolean("market_context_fresh"))marketContextErrors.put(row.optString("symbol"),metrics.optString("market_context_reason","UNKNOWN"));JSONArray ts=row.optJSONArray("turns");if(ts!=null)for(int j=0;j<ts.length();j++){JSONObject turn=ts.optJSONObject(j);if(turn==null)continue;String group=turn.optString("conflict_group_id");if(group.isEmpty())continue;if("CONFLICT".equals(turn.optString("observation_state")))conflicts.add(group);else if("OSCILLATION".equals(turn.optString("observation_state")))oscillations.add(group);}}
         activeChanged();
         try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("total",total).put("valid",valid).put("qualified",qualified).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("attack_pending",ac[0]).put("attack_confirmed",ac[1]).put("oscillation_groups",oscillations.size()).put("conflict_groups",conflicts.size()).put("unknown",unknown).put("failure_counts",failures).put("market_errors",new JSONObject(marketErrors)).put("market_context_errors",marketContextErrors).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
+        // Presentation only: reuse completed audit, no additional network or SQL.
+        final ArrayList<String> trackingRows=new ArrayList<>();
+        for(int i=0;i<audit.length();i++){
+            JSONObject row=audit.optJSONObject(i);if(row==null)continue;
+            String symbol=row.optString("symbol"),code=symbol.split("\\.",2)[0];
+            if(code.isEmpty())continue;
+            JSONObject turn=row.optJSONObject("turn");
+            JSONObject view=new JSONObject().put("code",code).put("symbol",symbol).put("name",row.optString("stock_name")).put("sector",sectorByCode.getOrDefault(code,"未分類")).put("status",row.optString("reason")).put("lots",row.opt("lots")==null?JSONObject.NULL:row.opt("lots"));
+            if(turn!=null){view.put("angle",turn.opt("stock_angle")==null?JSONObject.NULL:turn.opt("stock_angle"));view.put("shape",turn.optString("turn_shape"));}
+            trackingRows.add(view.toString());
+        }
+        handler.post(()->{if(!closed)listener.tracking(trackingRows);});
         publish(lease,valid==0?"本輪無新廣域報價":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜動態偵察獨立運作":"本輪完成｜ATTACK "+attacks.size()+"檔",valid>0);
     }
     @Override public void close(){closed=true;ScoutRules.RoundLease lease=activeRound;if(lease!=null)lease.cancel();activeRound=null;++roundGeneration;Thread worker=roundWorker;if(worker!=null)worker.interrupt();handler.removeCallbacksAndMessages(null);controller.shutdownNow();pool.shutdownNow();domPool.shutdownNow();attacks.clear();marketCache.clear();}

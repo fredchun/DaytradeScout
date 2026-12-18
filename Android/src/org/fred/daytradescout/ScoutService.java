@@ -40,6 +40,7 @@ public class ScoutService extends Service {
             if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
                 @Override public void active(java.util.Set<Long> ids){if(overlay!=null)overlay.setActive(ids);}
+                @Override public void tracking(java.util.List<String> rows){if(overlay!=null)overlay.setTracking(rows);}
                 @Override public void pending(java.util.List<String> rows){if(overlay!=null)overlay.setPending(rows);}
                 @Override public void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){if(overlay!=null)overlay.setMetadata(counts,sectors);}
                 @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);}
