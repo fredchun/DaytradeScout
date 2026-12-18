@@ -1,4 +1,4 @@
-name: Clean superseded Scout APKs for R7
+name: Clean superseded Scout APKs for R7.2
 on:
   push:
     branches: [cleanup-r7-obsolete]
@@ -23,13 +23,8 @@ jobs:
           pin="$(gh release download android-r1-0 --repo "$repo" --pattern signing-cert.sha256 --output -)"
           test "$pin" = "35747cc62d231d550923375edcd4c27559be067fd3db08fdf7e3f75a5c4c4f1b"
           gh release view android-r1-0 --repo "$repo" --json assets --jq '.assets[].name' | grep -Fx 'DayTradeScout-R1.0-arm64.apk'
-          for tag in android-verification-r5 android-turn-r4 android-dual-r2 android-dual-r1; do
-            if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
-              gh release delete "$tag" --repo "$repo" --yes
-              echo "Removed obsolete release: $tag (Git tag retained)"
-            fi
-          done
-          for id in 17084809545 17084223297 17083943671 17083188459 17082970917 17079361177 17077867660 17077349040 17077326352 17074622313 17074227908 17072490902 17071029184; do
+          # Only the three audited completed older builds; keep the current main build.
+          for id in 17184361585 17184075849 17122317828; do
             if gh api "repos/$repo/actions/artifacts/$id" >/dev/null 2>&1; then
               gh api --method DELETE "repos/$repo/actions/artifacts/$id"
               echo "Removed obsolete artifact: $id"
