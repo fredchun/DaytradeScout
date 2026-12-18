@@ -52,7 +52,7 @@ final class FloatingWindow {
         LinearLayout bars=new LinearLayout(context);for(int i=0;i<5;i++){View v=new View(context);v.setBackgroundColor(i<p.optInt("stage")?color:0xff403b33);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(4),1);lp.setMargins(dp(1),0,dp(1),0);bars.addView(v,lp);}row.addView(bars);
         TextView details=text(p.optString("sector")+"｜成交 "+Math.min(3,p.optInt("trades"))+"/3｜同向 "+p.optInt("moves")+"/2",11,0xffc9baa0);details.setSingleLine(true);details.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(details);return row;
     }
-    void setActive(java.util.Set<Long> ids){if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}publishDashboard();
+    void setActive(java.util.Set<Long> ids){if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}publishDashboard();}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
     private ImageView idleIcon;
     private WindowManager.LayoutParams params;
