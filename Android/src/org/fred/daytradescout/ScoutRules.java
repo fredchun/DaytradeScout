@@ -17,7 +17,7 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7-direction-audit";
-    static final String SCHEDULER_REVISION="R7.3-attack-observation";
+    static final String SCHEDULER_REVISION="R7.3-evidence-audit";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
@@ -89,6 +89,14 @@ final class ScoutRules {
     // A completed 5m bar is normal for the next five minutes; allow 120s delivery grace.
     static boolean contextFresh(long cut,long closed,int period){
         return (period==60||period==300)&&fresh(cut,closed,period==60?STOCK_BAR_MAX_SEC:MARKET_BAR_MAX_SEC);
+    }
+    static String contextReason(long cut,long closed,int period){
+        if(closed<=0)return "NO_COMPLETED_NODE";
+        if(closed>cut)return "FUTURE_NODE";
+        return contextFresh(cut,closed,period)?"OK":"NODE_STALE";
+    }
+    static boolean oppositeAdjacent(long first,long second,double a,double b){
+        return second-first==60&&Double.isFinite(a)&&Double.isFinite(b)&&a*b<0;
     }
     static boolean newAlert(long cut,long stockClosed,long marketClosed,long watermark){
         return stockClosed>watermark&&marketClosed>watermark&&cut>=stockClosed&&cut>=marketClosed&&cut-stockClosed<=120&&cut-marketClosed<=120;

@@ -18,7 +18,7 @@ final class FloatingWindow {
     private final WindowManager wm;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout root,body,header;
-    private TextView clock,mini,badgeView,listTitle,emptyView,chartButton,mtkButton;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
+    private TextView clock,mini,badgeView,listTitle,emptyView,chartButton,mtkButton,pendingText,summaryText;private ScrollView pendingScroll;private ListView turnList;private TurnAdapter turnAdapter;private LinearLayout options;
     private static final class Turn {
         final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
         Turn(long id,String code,String name,double angle,long confirmed,long lots,boolean verified,long observed,double referencePrice,int direction,int researchDirection){
@@ -32,6 +32,9 @@ final class FloatingWindow {
     private FrameLayout idleFrame;
     private ScoutStatus.Snapshot latestSnapshot;
     private java.util.Set<Long> activeIds=new java.util.HashSet<>();
+    private java.util.List<String> pendingRows=new java.util.ArrayList<>();
+    void setPending(java.util.List<String> rows){pendingRows=new java.util.ArrayList<>(rows);if(attached)renderPending();}
+    private void renderPending(){if(pendingText==null)return;StringBuilder b=new StringBuilder("追蹤中 "+pendingRows.size()+" 檔（未確認）");for(String row:pendingRows)b.append('\n').append(row);pendingText.setText(b.toString());pendingScroll.getLayoutParams().height=dp(Math.min(112,24+pendingRows.size()*20));pendingScroll.requestLayout();}
     void setActive(java.util.Set<Long> ids){if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
     private ImageView idleIcon;
@@ -90,12 +93,14 @@ final class FloatingWindow {
         mini=control("－",this::toggle);header.addView(mini,new LinearLayout.LayoutParams(dp(34),dp(34)));
         header.addView(control("×",this::requestStop),new LinearLayout.LayoutParams(dp(34),dp(34)));root.addView(header);
         body=new LinearLayout(context);body.setOrientation(LinearLayout.VERTICAL);
+        summaryText=text("",12,pale);body.addView(summaryText,new LinearLayout.LayoutParams(-1,-2));
+        pendingScroll=new ScrollView(context);pendingText=text("追蹤中 0 檔（未確認）",13,gold);pendingText.setPadding(0,dp(3),0,dp(3));pendingScroll.addView(pendingText);body.addView(pendingScroll,new LinearLayout.LayoutParams(-1,dp(24)));renderPending();
         turnList=new ListView(context);turnList.setDivider(new android.graphics.drawable.ColorDrawable(0xff352d21));turnList.setDividerHeight(dp(1));
         turnList.setCacheColorHint(Color.TRANSPARENT);turnList.setVerticalScrollBarEnabled(true);turnList.setSelector(android.R.color.transparent);
         turnAdapter=new TurnAdapter();turnList.setAdapter(turnAdapter);
         turnList.setOnItemClickListener((parent,view,pos,id)->chooseTurn(pos));
         body.addView(turnList,new LinearLayout.LayoutParams(-1,dp(320)));
-        emptyView=text("尚無拐點",15,pale);emptyView.setGravity(Gravity.CENTER);body.addView(emptyView,new LinearLayout.LayoutParams(-1,dp(52)));
+        emptyView=text("尚無已確認攻擊",15,pale);emptyView.setGravity(Gravity.CENTER);body.addView(emptyView,new LinearLayout.LayoutParams(-1,dp(52)));
         LinearLayout footer=new LinearLayout(context);
         chartButton=control("看圖驗證",this::launchHistory);chartButton.setTextSize(17);
         footer.addView(chartButton,new LinearLayout.LayoutParams(0,dp(44),1));
@@ -252,7 +257,7 @@ final class FloatingWindow {
         emptyView.setVisibility(recentTurns.isEmpty()?View.VISIBLE:View.GONE);
         turnList.setVisibility(recentTurns.isEmpty()?View.GONE:View.VISIBLE);
         int screenH=context.getResources().getDisplayMetrics().heightPixels;
-        int height=Math.min(dp(56)*Math.max(1,recentTurns.size()),Math.min(dp(336),Math.max(dp(112),screenH-dp(205))));
+        int height=Math.min(dp(56)*Math.max(1,recentTurns.size()),Math.min(dp(336),Math.max(dp(112),screenH-dp(330))));
         turnList.getLayoutParams().height=height;turnList.requestLayout();
         boolean allowed=selectedTurn!=null&&confirmedId==selectedTurn.id;
         chartButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
@@ -288,7 +293,7 @@ final class FloatingWindow {
         }
     }
     void setPatrol(String summary,String market,String status,ScoutStatus.Snapshot snapshot){
-        patrolSummary=summary;patrolMarket=market;patrolStatus=status;setSnapshot(snapshot);
+        patrolSummary=summary;patrolMarket=market;patrolStatus=status;if(summaryText!=null)summaryText.setText(summary+"\n"+market);setSnapshot(snapshot);
     }
     void setSnapshot(ScoutStatus.Snapshot snapshot){
         if(Looper.myLooper()!=Looper.getMainLooper()){handler.post(()->setSnapshot(snapshot));return;}

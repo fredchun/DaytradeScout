@@ -66,6 +66,9 @@ public class ScoutRulesTest {
   c(ScoutRules.tradePriceMatch(50.1,50.0,Double.NaN,Double.NaN).equals("ONE_TICK"));
   c(ScoutRules.tradePriceMatch(23.85,23.75,23.7,23.75).isEmpty());
   c(ScoutRules.tradePriceMatch(23.77,23.75,23.7,23.8).isEmpty());
-  System.out.println("Scout threshold, MSO-V and R7.3 attack observation tests passed");
+  c(ScoutRules.contextReason(374,100,300).equals("OK"));c(ScoutRules.contextReason(521,100,300).equals("NODE_STALE"));c(ScoutRules.contextReason(100,101,300).equals("FUTURE_NODE"));c(ScoutRules.contextReason(100,0,300).equals("NO_COMPLETED_NODE"));
+  c(!ScoutRules.newAlert(374,350,100,1));c(ScoutRules.contextFresh(374,100,300));
+  c(ScoutRules.oppositeAdjacent(100,160,-68,50));c(!ScoutRules.oppositeAdjacent(100,100,-68,50));c(!ScoutRules.oppositeAdjacent(100,220,-68,50));
+  System.out.println("Scout R7.3 evidence audit tests passed");
  }
 }
