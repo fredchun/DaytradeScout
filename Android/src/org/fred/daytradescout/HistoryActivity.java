@@ -33,7 +33,8 @@ public final class HistoryActivity extends Activity {
     private String lowerLabel="尚無資料";
     private SQLiteDatabase db;
     private EditText symbol;
-    private TextView info,status;
+    private TextView info,status,stockTitle;
+    private final Map<String,String> localStockNames=new HashMap<>();
     private Spinner selector;
     private Chart chart;
     private final ArrayList<Event> events=new ArrayList<>();
@@ -170,7 +171,7 @@ public final class HistoryActivity extends Activity {
         if(m!=null){double v=previous(m.bars,d);if(Double.isFinite(v))p.put("market_baseline",v);if(m.evidence!=null)p.put("market_evidence",m.evidence);}
         return p;
     }
-    private static class Event{long id,cut;String kind,symbol,source="";JSONObject original,external;}
+    private static class Event{long id,cut;String kind,symbol,name="",source="";JSONObject original,external;}
     private static class Result{String kind,symbol,source,message;long cut,id;JSONObject original,external;}
     private interface Work{Result run()throws Exception;}
     private int dp(float n){return Math.round(getResources().getDisplayMetrics().density*n);}
@@ -183,8 +184,9 @@ public final class HistoryActivity extends Activity {
         if(android.os.Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,insets)->{android.graphics.Insets z=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(z.left+dp(5),z.top+dp(3),z.right+dp(5),z.bottom+dp(3));return insets;});
         LinearLayout header=new LinearLayout(this);TextView title=label("當沖偵察機｜歷史驗證 R2",16);title.setTextColor(GOLD);header.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("巡邏紀錄",this::audit),.36f);add(header,button("返回",this::finish),.25f);root.addView(header);
         LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("模擬",this::demo),.8f);root.addView(top);
-        selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(38)));
+        selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(48)));
         selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
+        stockTitle=label("",18);stockTitle.setTextColor(GOLD);stockTitle.setVisibility(View.GONE);root.addView(stockTitle,new LinearLayout.LayoutParams(-1,-2));
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));info.setOnLongClickListener(v->{showDirectionResearch();return true;});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
         chart=new Chart();root.addView(chart,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);add(bottom,button("前日回放",this::replay),1);add(bottom,button("30分 / 全日",()->{whole=!whole;chart.resetViewport();chart.invalidate();}),1);add(bottom,button("清游標",()->{cursor=null;chart.invalidate();}),1);add(bottom,button("CSV 匯出",this::export),1);root.addView(bottom);
@@ -198,23 +200,45 @@ public final class HistoryActivity extends Activity {
         if(db!=null)try{refresh(i.getLongExtra("event_id",-1));}catch(Exception e){message("讀取失敗："+e.getMessage());}
     }
     private void message(String s){status.setText(s);}
+    private void loadStockNames(){
+        localStockNames.clear();
+        try(SQLiteDatabase source=SQLiteDatabase.openDatabase("/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite",null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+            Cursor c=source.rawQuery("SELECT code,name FROM stocks",null)){
+            while(c.moveToNext()){String code=c.getString(0),name=c.getString(1);if(code!=null&&name!=null&&!name.trim().isEmpty())localStockNames.put(code.trim(),name.trim());}
+        }catch(Exception ignored){/* Frozen name remains authoritative even without shared DB permission. */}
+    }
+    private static String recordedName(JSONObject p){
+        if(p==null)return "";JSONObject m=p.optJSONObject("metrics");
+        String n=p.optString("stock_name","").trim();if(m!=null&&!m.optString("stock_name","").trim().isEmpty())n=m.optString("stock_name").trim();
+        JSONObject turn=p.optJSONObject("turn");if(n.isEmpty()&&turn!=null)n=turn.optString("stock_name","").trim();
+        return n;
+    }
+    private String stockName(String code,JSONObject p){
+        if("DEMO".equals(code))return "模擬";
+        String n=recordedName(p);if(!n.isEmpty())return n;
+        String plain=code==null?"":code.split("\\.",2)[0];
+        return localStockNames.getOrDefault(plain,"股名待核");
+    }
+    private String eventLabel(Event e){return e.symbol+" "+e.name+"｜"+e.kind+"\n#"+e.id+" "+stamp(e.cut);}
     private void refresh(long selected)throws Exception{
+        loadStockNames();
         loading=true;events.clear();ArrayList<String> names=new ArrayList<>();int pos=0;
         try(Cursor c=db.rawQuery("SELECT id,kind,symbol,event_ts,payload FROM events ORDER BY event_ts DESC,id DESC",null)){
-            while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));
-                if(e.id==selected)pos=events.size();events.add(e);names.add("#"+e.id+" | "+stamp(e.cut)+" | "+e.symbol+" | "+e.kind);}
+            while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));e.name=stockName(e.symbol,e.original);
+                if(e.id==selected)pos=events.size();events.add(e);names.add(eventLabel(e));}
         }
         events.sort((a,b)->{long ta=a.original.optJSONObject("metrics")==null?a.cut:a.original.optJSONObject("metrics").optLong("confirmed_ts",a.cut);long tb=b.original.optJSONObject("metrics")==null?b.cut:b.original.optJSONObject("metrics").optLong("confirmed_ts",b.cut);int c=Long.compare(tb,ta);if(c==0)c=a.symbol.compareTo(b.symbol);return c!=0?c:Long.compare(b.id,a.id);});
-        names.clear();pos=0;for(int k=0;k<events.size();k++){Event e=events.get(k);if(e.id==selected)pos=k;names.add("#"+e.id+" | "+stamp(e.cut)+" | "+e.symbol+" | "+e.kind);}
+        names.clear();pos=0;for(int k=0;k<events.size();k++){Event e=events.get(k);if(e.id==selected)pos=k;names.add(eventLabel(e));}
         if(names.isEmpty())names.add("尚無歷史紀錄");
-        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(12);return t;}};
+        ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(13);t.setSingleLine(false);t.setMaxLines(2);return t;}
+            @Override public View getDropDownView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getDropDownView(p,v,g);t.setSingleLine(false);t.setMaxLines(2);t.setTextSize(15);return t;}};
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);loading=false;
-        if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");chart.invalidate();}
+        if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");stockTitle.setVisibility(View.GONE);chart.invalidate();}
     }
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
-            event=e;symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
+            event=e;stockTitle.setText(e.symbol+"  "+e.name);stockTitle.setVisibility(View.VISIBLE);symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
     }
     private void loadLower(Event e,boolean force){
@@ -283,7 +307,7 @@ public final class HistoryActivity extends Activity {
     private static String researchNumber(JSONObject r,String key){double v=r.optDouble(key,Double.NaN);return Double.isFinite(v)?String.format(Locale.TAIWAN,"%+.3f",v):"待核";}
     private void showDirectionResearch(){
         JSONObject r=research(event);if(r==null){message("此事件尚無新版平行研究資料；原始歷史保持不變");return;}
-        JSONObject fm=event.original.optJSONObject("metrics");String name=fm==null?"":fm.optString("stock_name");boolean newEvent=ScoutRules.VERSION.equals(event.original.optString("rule_version"));
+        JSONObject fm=event.original.optJSONObject("metrics");String name=event.name;boolean newEvent=ScoutRules.VERSION.equals(event.original.optString("rule_version"));
         StringBuilder t=new StringBuilder(event.symbol+" "+name+"｜"+stamp(event.cut)+"\n"+frozenTurnForecast(event)+"｜"+(newEvent?"輔助研究 ":"平行研究 ")+dirText(r.optInt("research_direction"))+"\n"+r.optString("turn_shape")+"｜分數 "+r.optInt("score")+"｜資料覆蓋 "+r.optInt("coverage")+"/100\n");
         String[][] fields={{"3分價格/ATR","price_move3_atr"},{"5分價格/ATR","price_move5_atr"},{"上軌斜率","bb_upper_slope"},{"中軌斜率","bb_mid_slope"},{"下軌斜率","bb_lower_slope"},{"上軌斜率變化","bb_upper_slope_change"},{"中軌斜率變化","bb_mid_slope_change"},{"下軌斜率變化","bb_lower_slope_change"},{"五檔失衡%（報價時）","dom_imbalance_pct"},{"帶寬%","bb_width_pct"},{"帶寬變化pp","bb_width_change_pp"},{"%B","percent_b"},{"%B變化","percent_b_change"},{"大盤5分pp","market_move5_pp"},{"大盤拐角","market_angle"},{"RS位置pp","rs_level_pp"},{"RS變化pp","delta_rs5_pp"},{"大盤成交額（億）","market_amount_yi"},{"累計成交額（億）","market_cumulative_yi"},{"大盤額比","market_amount_ratio"},{"個股VA5","stock_va5"}};
         for(String[] f:fields)t.append(f[0]).append("：").append(researchNumber(r,f[1])).append('\n');
@@ -421,13 +445,13 @@ public final class HistoryActivity extends Activity {
     }
 
     private void audit(){
-        if(db==null)return;StringBuilder out=new StringBuilder();
+        if(db==null)return;loadStockNames();StringBuilder out=new StringBuilder();
         try(Cursor c=db.rawQuery("SELECT started_ts,finished_ts,payload FROM patrol_audit WHERE payload NOT LIKE '%\"type\":\"ATTACK_SAMPLE\"%' ORDER BY id DESC LIMIT 3",null)){
             while(c.moveToNext()){JSONObject a=new JSONObject(c.getString(2));out.append(stamp(c.getLong(0))).append(" ～ ").append(dt(c.getLong(1)).format(HMS)).append('\n');
                 if("ATTACK_EXIT".equals(a.optString("type")))out.append("攻擊層退出｜成交量 ").append(a.optString("volume_source","未記錄")).append('\n');else {out.append("龍頭 ").append(a.optInt("total")).append("｜有效 ").append(a.optInt("valid")).append("｜達量 ").append(a.optInt("qualified")).append("｜精查 ").append(a.optInt("analysed")).append('\n');
                 out.append("成交量 ").append(a.optString("volume_source","舊版")).append("｜1分K ").append(a.optInt("stock_ready")).append("｜新拐點 ").append(a.optInt("turn_count")).append('\n');if(a.has("failure_counts"))out.append("資料失敗統計 ").append(a.optJSONObject("failure_counts")).append('\n');if(a.has("market_errors"))out.append("大盤來源待核 ").append(a.optJSONObject("market_errors")).append('\n');}
                 for(JSONObject item:rows(a.optJSONArray("decisions")==null?new JSONArray():a.optJSONArray("decisions"))){
-                    out.append(item.optString("symbol")).append("  ").append(item.has("lots")?item.optLong("lots")+"張  ":"").append(item.optString("reason"));
+                    out.append(item.optString("symbol")).append(" ").append(stockName(item.optString("symbol"),item)).append("  ").append(item.has("lots")?item.optLong("lots")+"張  ":"").append(item.optString("reason"));
                     JSONObject turn=item.optJSONObject("turn");if(turn!=null)out.append("｜個股拐角 ").append(String.format(Locale.TAIWAN,"%+.1f°",turn.optDouble("stock_angle"))).append(item.optBoolean("turn_saved")?" 已存":" 已記錄");
                     if(item.has("turns"))out.append("｜完整拐點 ").append(item.optJSONArray("turns"));
                     if(item.has("metrics"))out.append("｜證據 ").append(item.optJSONObject("metrics"));
@@ -471,13 +495,13 @@ public final class HistoryActivity extends Activity {
     private static String csv(String s){return "\""+s.replace("\"","\"\"")+"\"";}
     private void export(){
         if(event==null){message("先選歷史");return;}
-        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty,market_node_time,market_amount_yi,market_cumulative_yi,direction_research_json\n");
+        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,stock_name,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty,market_node_time,market_amount_yi,market_cumulative_yi,direction_research_json\n");
         for(int i=0;i<2;i++){JSONObject p=i==0?event.original:event.external;if(p==null)continue;
             for(String series:new String[]{"stock","market"})for(JSONObject x:rows(arr(p,series))){
-                b.append(event.id).append(',').append(csv(event.kind)).append(',').append(csv(event.symbol)).append(',').append(csv(stamp(event.cut))).append(',').append(csv((i==0?"original":"external")+"_"+series)).append(',').append(csv(p.optString("source",i==0?event.kind:event.source))).append(',').append(csv(p.optString(series.equals("stock")?"source_url":"market_url"))).append(',').append(csv(stamp(p.optLong(series.equals("stock")?"fetched_ts":"market_fetched_ts",event.cut)))).append(',').append(csv(stamp(time(x))));
+                b.append(event.id).append(',').append(csv(event.kind)).append(',').append(csv(event.symbol)).append(',').append(csv(event.name)).append(',').append(csv(stamp(event.cut))).append(',').append(csv((i==0?"original":"external")+"_"+series)).append(',').append(csv(p.optString("source",i==0?event.kind:event.source))).append(',').append(csv(p.optString(series.equals("stock")?"source_url":"market_url"))).append(',').append(csv(stamp(p.optLong(series.equals("stock")?"fetched_ts":"market_fetched_ts",event.cut)))).append(',').append(csv(stamp(time(x))));
                 for(String k:new String[]{"o","h","l","c","v"})b.append(',').append(x.optString(k,""));b.append(',').append(series.equals("stock")&&Double.isFinite(num(x,"v"))?Double.toString(num(x,"v")/1000):"");for(String k:new String[]{"mid","upper","lower"})b.append(',').append(x.optString(k,""));b.append(',').append(csv(x.optString("volume_source",p.optString("source","")))).append(',').append(x.optString("volume_verified","")).append(',').append(x.optString("pchome_raw_qty",""));b.append(',').append(x.has("market_node_ts")?csv(stamp(x.optLong("market_node_ts"))):"").append(',').append(x.optString("market_amount_yi","")).append(',').append(x.optString("market_cumulative_yi",""));JSONObject rr=research(event);b.append(',').append(i==0&&series.equals("stock")&&rr!=null&&time(x)+60==rr.optLong("feature_end_ts")?csv(rr.toString()):"");b.append('\n');
             }}
-        pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
+        pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+"_"+event.symbol+"_"+event.name.replaceAll("[^\\p{L}\\p{N}._-]","_")+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=EXPORT)return;try{if(result==RESULT_OK&&data!=null&&pendingCsv!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException("無法寫入");out.write(pendingCsv);}message("已匯出 "+pendingName);}}catch(Exception e){message("匯出失敗："+e.getMessage());}finally{pendingCsv=null;}}
     @Override protected void onDestroy(){lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}

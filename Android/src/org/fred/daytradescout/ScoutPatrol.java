@@ -297,7 +297,7 @@ final class ScoutPatrol implements AutoCloseable {
         activeChanged();
     }};
     private void persistAttack(Attack a,String type,JSONObject evidence)throws Exception{
-        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",a.entered);v.put("finished_ts",now());v.put("payload",new JSONObject().put("type",type).put("volume_source",a.source).put("scheduler_revision",ScoutRules.SCHEDULER_REVISION).put("decisions",new JSONArray().put(new JSONObject().put("symbol",a.symbol).put("reason",type).put("metrics",evidence).put("attack_entered_ts",a.entered).put("seed_id",a.seedId).put("attack_event_id",a.eventId))).toString());db.insertOrThrow("patrol_audit",null,v);}
+        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",a.entered);v.put("finished_ts",now());v.put("payload",new JSONObject().put("type",type).put("volume_source",a.source).put("scheduler_revision",ScoutRules.SCHEDULER_REVISION).put("decisions",new JSONArray().put(new JSONObject().put("symbol",a.symbol).put("stock_name",a.member.name).put("reason",type).put("metrics",evidence).put("attack_entered_ts",a.entered).put("seed_id",a.seedId).put("attack_event_id",a.eventId))).toString());db.insertOrThrow("patrol_audit",null,v);}
     }
     private void finishAttack(Attack a,String why){
         if(!attacks.remove(a.symbol,a))return;
@@ -579,16 +579,16 @@ final class ScoutPatrol implements AutoCloseable {
         requireRound(lease);
         long began=now(),deadline=began+105;final String source=selectedSource(context);roundSource=source;total=valid=qualified=roomCount=analysed=unknown=domCount=domConfirmed=stockReady=0;turnCount.set(0);marketText="加權待核｜櫃買待核";
         ArrayList<Member> members=members();total=members.size();JSONArray audit=new JSONArray();
-        members.removeIf(member->{for(Attack a:attacks.values())if(a.member.code.equals(member.code)){try{audit.put(new JSONObject().put("symbol",a.symbol).put("reason","ATTACK_ACTIVE"));}catch(JSONException ignored){}return true;}return false;});HashMap<String,HistoryActivity.Feed> markets=new HashMap<>();
+        members.removeIf(member->{for(Attack a:attacks.values())if(a.member.code.equals(member.code)){try{audit.put(new JSONObject().put("symbol",a.symbol).put("stock_name",a.member.name).put("reason","ATTACK_ACTIVE"));}catch(JSONException ignored){}return true;}return false;});HashMap<String,HistoryActivity.Feed> markets=new HashMap<>();
         ArrayList<Callable<Quote>> tasks=new ArrayList<>();for(Member m:members)tasks.add(()->{try{requireRound(lease);if(broadSymbols.putIfAbsent(m.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");try{for(Attack a:attacks.values())if(a.member.code.equals(m.code))throw new IOException("ATTACK_ACTIVE");return quote(m);}finally{broadSymbols.remove(m.code,lease);}}catch(Exception e){Quote q=new Quote();q.member=m;q.error=shortError(e);return q;}});
         List<Future<Quote>> quotes=pool.invokeAll(tasks,Math.max(1,Math.min(55,deadline-now())),TimeUnit.SECONDS);ArrayList<Quote> candidates=new ArrayList<>();requireRound(lease);
         int threshold=ScoutRules.minimum(minute(now()));for(int i=0;i<quotes.size();i++){
-            Future<Quote> f=quotes.get(i);Member member=members.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("reason","QUOTE_TIMEOUT"));continue;}
-            requireRound(lease);Quote q=f.get();if(!q.error.isEmpty()||!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("reason",q.error.isEmpty()?"QUOTE_STALE":q.error));continue;}
+            Future<Quote> f=quotes.get(i);Member member=members.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason","QUOTE_TIMEOUT"));continue;}
+            requireRound(lease);Quote q=f.get();if(!q.error.isEmpty()||!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason",q.error.isEmpty()?"QUOTE_STALE":q.error));continue;}
             valid++;if(q.lots>=threshold&&threshold>0)qualified++;
             int dom=q.bid==null||q.ask==null?0:ScoutRules.domLevel(q.bid,q.ask);
-            if(dom>0){domCount++;boolean admitted=promote(q,"DOM_WATCH",-1,Double.NaN,source,lease);audit.put(new JSONObject().put("symbol",q.symbol).put("lots",q.lots).put("reason",admitted?"DOM_WATCH 進入動態核驗":"DOM_WATCH 已在池或容量待核"));if(admitted)continue;}
-            if(q.lots>=threshold&&threshold>0&&!attacks.containsKey(q.symbol)){candidates.add(q);}else if(dom==0){audit.put(new JSONObject().put("symbol",q.symbol).put("lots",q.lots).put("reason","BELOW_VOLUME"));}
+            if(dom>0){domCount++;boolean admitted=promote(q,"DOM_WATCH",-1,Double.NaN,source,lease);audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("lots",q.lots).put("reason",admitted?"DOM_WATCH 進入動態核驗":"DOM_WATCH 已在池或容量待核"));if(admitted)continue;}
+            if(q.lots>=threshold&&threshold>0&&!attacks.containsKey(q.symbol)){candidates.add(q);}else if(dom==0){audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("lots",q.lots).put("reason","BELOW_VOLUME"));}
         }
         publish(lease,"行情 "+valid+"/"+total+"｜達量 "+qualified+"｜進入精查",valid>0);
         HashSet<String> indexes=new HashSet<>();for(Quote q:candidates)indexes.add(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII");for(Attack a:attacks.values())indexes.add(a.symbol.endsWith(".TWO")?"^TWOII":"^TWII");
@@ -599,9 +599,9 @@ final class ScoutPatrol implements AutoCloseable {
         ArrayList<Callable<Check>> jobs=new ArrayList<>();for(Quote q:candidates)jobs.add(()->{boolean owned=false;try{requireRound(lease);if(broadSymbols.putIfAbsent(q.member.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");owned=true;if(attacks.containsKey(q.symbol))throw new IOException("ATTACK_ACTIVE");return analyse(q,markets.get(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII"),deadline,source,lease);}catch(Exception e){Check x=new Check();x.quote=q;x.reason="精查待核 "+shortError(e);if(e instanceof FeedFailure)x.metrics=((FeedFailure)e).diagnostic;return x;}finally{if(owned)broadSymbols.remove(q.member.code,lease);}});
         List<Future<Check>> results=pool.invokeAll(jobs,Math.max(1,deadline-now()),TimeUnit.SECONDS);
         requireRound(lease);for(int i=0;i<results.size();i++){
-            Future<Check> f=results.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",candidates.get(i).symbol).put("reason","ANALYSIS_TIMEOUT"));continue;}
+            Future<Check> f=results.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",candidates.get(i).symbol).put("stock_name",candidates.get(i).member.name).put("reason","ANALYSIS_TIMEOUT"));continue;}
             Check x=f.get();if(x.room)roomCount++;if(x.stockReady)stockReady++;if(x.analysed)analysed++;else if(!x.reason.equals("NO_ROOM"))unknown++;
-            JSONObject a=new JSONObject().put("symbol",x.quote.symbol).put("lots",x.quote.lots).put("reason",x.reason).put("dom_watch",x.dom);
+            JSONObject a=new JSONObject().put("symbol",x.quote.symbol).put("stock_name",x.quote.member.name).put("lots",x.quote.lots).put("reason",x.reason).put("dom_watch",x.dom);
             if(x.metrics!=null)a.put("metrics",x.metrics);
             if(x.turnMetrics!=null){a.put("turn",x.turnMetrics);a.put("turn_saved",x.turnSaved);a.put("turns",x.turns);}
             audit.put(a);
