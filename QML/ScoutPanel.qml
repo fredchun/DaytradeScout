@@ -21,19 +21,23 @@ Window {
         try{snapshot=JSON.parse(raw);rawState=raw}catch(e){}
     }
     function rows(){
-        var result=[]
-        function add(items,label,confirmed){
-            var a=(items||[]).slice()
-            a.sort(function(x,y){var s=String(x.sector).localeCompare(String(y.sector));return s||y.count-x.count||String(x.code).localeCompare(String(y.code))})
-            result.push({heading:true,label:label+" "+a.length})
-            var last=""
-            for(var i=0;i<a.length;i++){var r=Object.assign({},a[i]);r.confirmed=confirmed
-                if(r.sector!==last){last=r.sector;result.push({heading:true,label:last,sector:true})}
-                result.push(r)
+        var result=[],groups={}
+        function add(items,confirmed){
+            for(var i=0;i<(items||[]).length;i++){
+                var r=Object.assign({},items[i]);r.confirmed=confirmed
+                var board=r.sector||"未分類";if(!groups[board])groups[board]=[]
+                groups[board].push(r)
             }
         }
-        add(snapshot.pending,"追蹤中・未確認",false)
-        add(snapshot.confirmed,"今日已確認",true)
+        add(snapshot.pending,false);add(snapshot.confirmed,true)
+        var boards=Object.keys(groups).sort()
+        for(var j=0;j<boards.length;j++){
+            var name=boards[j],a=groups[name]
+            a.sort(function(x,y){return (y.count||0)-(x.count||0)||String(x.code).localeCompare(String(y.code))||Number(x.confirmed)-Number(y.confirmed)||(y.id||0)-(x.id||0)})
+            var p=a.filter(function(r){return !r.confirmed}).length
+            result.push({heading:true,label:name+"｜追蹤 "+p+"｜確認 "+(a.length-p),sector:true})
+            for(var k=0;k<a.length;k++)result.push(a[k])
+        }
         return result
     }
     function tone(r){return r.tone==="up"?"#ef6558":r.tone==="down"?"#42b77b":r.tone==="wait"?"#e5a347":r.tone==="quiet"?"#999999":gold}
@@ -86,7 +90,7 @@ Window {
                         width:list.width;height:modelData.heading?(modelData.sector?24:28):modelData.confirmed?80:87
                         color:modelData.heading?"#30271d":(modelData.confirmed?win.selectedId===modelData.id:win.selectedCode===modelData.code&&win.selectedId<0)?"#38271c":"#1e1e1e"
                         border.color:modelData.heading?"#473923":(modelData.confirmed?win.selectedId===modelData.id:win.selectedCode===modelData.code&&win.selectedId<0)?win.gold:"#302c26";radius:3
-                        Text{visible:!!modelData.heading;anchors.verticalCenter:parent.verticalCenter;anchors.left:parent.left;anchors.leftMargin:6;text:modelData.label||"";color:win.gold;font.pixelSize:14}
+                        Text{visible:!!modelData.heading;anchors.verticalCenter:parent.verticalCenter;anchors.left:parent.left;anchors.leftMargin:6;width:parent.width-12;text:modelData.label||"";elide:Text.ElideRight;color:win.gold;font.pixelSize:14}
                         Column{
                             visible:!modelData.heading;anchors.fill:parent;anchors.margins:6;spacing:4
                             Row{width:parent.width

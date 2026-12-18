@@ -37,20 +37,59 @@ final class FloatingWindow {
     private java.util.Map<String,String> sectors=new java.util.HashMap<>();
     void setMetadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> boards){scoutCounts=counts;sectors=boards;publishDashboard();}
     void setPending(java.util.List<String> rows){pendingRows.clear();for(String row:rows)try{pendingRows.add(new org.json.JSONObject(row));}catch(Exception ignored){}pendingRows.sort((x,y)->{int k=x.optString("sector").compareTo(y.optString("sector"));if(k==0)k=Integer.compare(y.optInt("count"),x.optInt("count"));return k!=0?k:x.optString("code").compareTo(y.optString("code"));});if(attached)renderTurns(true);publishDashboard();}
+    private static String boardLabel(String raw){
+        String s=raw==null?"":raw.trim();
+        if(s.startsWith("官方｜"))s=s.substring(3).replaceFirst(" \\([0-9]{2}\\)$","");
+        return s.isEmpty()?"未分類":s;
+    }
+    private static final class BoardHeader{
+        final String board;int pending,confirmed;
+        BoardHeader(String board){this.board=board;}
+    }
+    private final java.util.ArrayList<Object> displayRows=new java.util.ArrayList<>();
+    private String boardOf(Object row){
+        if(row instanceof Turn)return boardLabel(sectors.getOrDefault(codeOnly(((Turn)row).code),"未分類"));
+        return boardLabel(((org.json.JSONObject)row).optString("sector"));
+    }
+    private String rowCode(Object row){return row instanceof Turn?codeOnly(((Turn)row).code):((org.json.JSONObject)row).optString("code");}
+    private int rowCount(Object row){return scoutCounts.getOrDefault(rowCode(row),row instanceof Turn?counts.getOrDefault(((Turn)row).code,1):((org.json.JSONObject)row).optInt("count"));}
+    private String rowKey(Object row){
+        if(row instanceof BoardHeader)return "B:"+((BoardHeader)row).board;
+        if(row instanceof Turn)return "C:"+((Turn)row).id;
+        return "P:"+rowCode(row);
+    }
+    private void rebuildBoardRows(){
+        java.util.TreeMap<String,java.util.ArrayList<Object>> groups=new java.util.TreeMap<>();
+        for(org.json.JSONObject p:pendingRows)groups.computeIfAbsent(boardOf(p),k->new java.util.ArrayList<>()).add(p);
+        for(Turn t:recentTurns)groups.computeIfAbsent(boardOf(t),k->new java.util.ArrayList<>()).add(t);
+        displayRows.clear();
+        for(java.util.Map.Entry<String,java.util.ArrayList<Object>> entry:groups.entrySet()){
+            java.util.ArrayList<Object> rows=entry.getValue();
+            rows.sort((x,y)->{
+                int c=Integer.compare(rowCount(y),rowCount(x));if(c!=0)return c;
+                c=rowCode(x).compareTo(rowCode(y));if(c!=0)return c;
+                if(x instanceof Turn&&y instanceof Turn)return Long.compare(((Turn)y).confirmed,((Turn)x).confirmed);
+                return Boolean.compare(x instanceof Turn,y instanceof Turn);
+            });
+            BoardHeader head=new BoardHeader(entry.getKey());
+            for(Object row:rows){if(row instanceof Turn)head.confirmed++;else head.pending++;}
+            displayRows.add(head);displayRows.addAll(rows);
+        }
+    }
     private String codeOnly(String s){int i=s.indexOf('.');return i<0?s:s.substring(0,i);}
     private void publishDashboard(){
-        try{org.json.JSONArray pending=new org.json.JSONArray(),confirmed=new org.json.JSONArray();for(org.json.JSONObject p:pendingRows)pending.put(p);
-            for(Turn t:recentTurns){String code=codeOnly(t.code);confirmed.put(new org.json.JSONObject().put("id",t.id).put("code",code).put("symbol",t.code).put("name",t.name).put("sector",sectors.getOrDefault(code,"未分類")).put("count",scoutCounts.getOrDefault(code,0)).put("confirmedCount",counts.getOrDefault(t.code,1)).put("price",Double.isFinite(t.referencePrice)?t.referencePrice:org.json.JSONObject.NULL).put("time",dateText(t.confirmed,"HH:mm:ss")).put("lots",t.lots).put("angle",Double.isFinite(t.angle)?t.angle:org.json.JSONObject.NULL).put("direction",t.direction).put("live",activeIds.contains(t.id)));}
+        try{org.json.JSONArray pending=new org.json.JSONArray(),confirmed=new org.json.JSONArray();for(org.json.JSONObject p:pendingRows){org.json.JSONObject copy=new org.json.JSONObject(p.toString());copy.put("sector",boardLabel(p.optString("sector")));pending.put(copy);}
+            for(Turn t:recentTurns){String code=codeOnly(t.code);confirmed.put(new org.json.JSONObject().put("id",t.id).put("code",code).put("symbol",t.code).put("name",t.name).put("sector",boardLabel(sectors.getOrDefault(code,"未分類"))).put("count",scoutCounts.getOrDefault(code,0)).put("confirmedCount",counts.getOrDefault(t.code,1)).put("price",Double.isFinite(t.referencePrice)?t.referencePrice:org.json.JSONObject.NULL).put("time",dateText(t.confirmed,"HH:mm:ss")).put("lots",t.lots).put("angle",Double.isFinite(t.angle)?t.angle:org.json.JSONObject.NULL).put("direction",t.direction).put("live",activeIds.contains(t.id)));}
             ScoutService.setDashboardJson(new org.json.JSONObject().put("running",true).put("market",patrolMarket==null?"加權待核\n櫃買待核":patrolMarket).put("status",patrolStatus==null?"":patrolStatus).put("source",ScoutPatrol.selectedSource(context)).put("pending",pending).put("confirmed",confirmed).put("active",activeIds.size()).toString());
         }catch(Exception ignored){}
     }
     void setDashboardVisible(boolean visible){if(root==null)return;if(visible&&!collapsed)setCollapsed(true);root.setVisibility(visible?View.GONE:View.VISIBLE);if(!visible){clamp();update();}}
     private int tone(org.json.JSONObject p){switch(p.optString("tone")){case "up":return 0xffef6558;case "down":return 0xff42b77b;case "wait":return 0xffe5a347;case "quiet":return 0xffa0a0a0;default:return gold;}}
     private View pendingRow(org.json.JSONObject p){int color=tone(p);LinearLayout row=new LinearLayout(context);row.setOrientation(LinearLayout.VERTICAL);row.setPadding(dp(4),dp(4),dp(4),dp(4));row.setBackgroundColor(0xff181818);
-        LinearLayout top=new LinearLayout(context);TextView n=text(p.optString("code")+" "+p.optString("name"),15,pale);n.setSingleLine(true);n.setEllipsize(android.text.TextUtils.TruncateAt.END);top.addView(n,new LinearLayout.LayoutParams(0,dp(22),1));top.addView(text(p.optInt("count")+"次",13,gold));row.addView(top);
+        row.setTag(rowKey(p));LinearLayout top=new LinearLayout(context);TextView n=text(p.optString("code")+" "+p.optString("name"),15,pale);n.setSingleLine(true);n.setEllipsize(android.text.TextUtils.TruncateAt.END);top.addView(n,new LinearLayout.LayoutParams(0,dp(22),1));top.addView(text(p.optInt("count")+"次",13,gold));row.addView(top);
         LinearLayout sub=new LinearLayout(context);TextView status=text(p.optString("price")+" "+p.optString("status"),12,color);status.setSingleLine(true);status.setEllipsize(android.text.TextUtils.TruncateAt.END);sub.addView(status,new LinearLayout.LayoutParams(0,dp(19),1));long remain=Math.max(0,p.optLong("expires")-System.currentTimeMillis()/1000);sub.addView(text(remain+"秒",12,pale));row.addView(sub);
         LinearLayout bars=new LinearLayout(context);for(int i=0;i<5;i++){View v=new View(context);v.setBackgroundColor(i<p.optInt("stage")?color:0xff403b33);LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(4),1);lp.setMargins(dp(1),0,dp(1),0);bars.addView(v,lp);}row.addView(bars);
-        TextView details=text(p.optString("sector")+"｜成交 "+Math.min(3,p.optInt("trades"))+"/3｜同向 "+p.optInt("moves")+"/2",11,0xffc9baa0);details.setSingleLine(true);details.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(details);return row;
+        TextView details=text("成交 "+Math.min(3,p.optInt("trades"))+"/3｜同向 "+p.optInt("moves")+"/2",11,0xffc9baa0);details.setSingleLine(true);details.setEllipsize(android.text.TextUtils.TruncateAt.END);row.addView(details);return row;
     }
     void setActive(java.util.Set<Long> ids){if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);if(attached){refreshStatus();renderTurns(true);}publishDashboard();}
     private ScoutStatus current=ScoutStatus.resolve(System.currentTimeMillis(),null);
@@ -252,8 +291,8 @@ final class FloatingWindow {
         root.post(()->{if(attached){clamp();update();}});
     }
     private void chooseTurn(int pos){
-        pos-=pendingRows.size();if(pos<0||pos>=recentTurns.size())return;
-        Turn t=recentTurns.get(pos);long now=SystemClock.uptimeMillis();
+        if(pos<0||pos>=displayRows.size()||!(displayRows.get(pos) instanceof Turn))return;
+        Turn t=(Turn)displayRows.get(pos);long now=SystemClock.uptimeMillis();
         if(lastTapId==t.id&&now-lastTapMs<=ViewConfiguration.getDoubleTapTimeout()+120){
             confirmedId=t.id;lastTapId=-1;
         }else{
@@ -264,32 +303,39 @@ final class FloatingWindow {
     }
     private void renderTurns(boolean keepScroll){
         if(turnAdapter==null)return;
-        long anchor=-1;int offset=0;
+        String anchor=null;int offset=0;
         if(keepScroll&&turnList.getChildCount()>0){
-            View v=turnList.getChildAt(0);Object tag=v.getTag();if(tag instanceof Long)anchor=(Long)tag;offset=v.getTop();
+            View v=turnList.getChildAt(0);Object tag=v.getTag();if(tag instanceof String)anchor=(String)tag;offset=v.getTop();
         }
-        turnAdapter.notifyDataSetChanged();
+        rebuildBoardRows();turnAdapter.notifyDataSetChanged();
         listTitle.setText("有效攻擊 "+activeIds.size()+"｜今日 "+recentTurns.size()+"筆");
         boolean empty=pendingRows.isEmpty()&&recentTurns.isEmpty();emptyView.setText("目前無追蹤或確認標的");emptyView.setVisibility(empty?View.VISIBLE:View.GONE);
         turnList.setVisibility(empty?View.GONE:View.VISIBLE);
         int screenH=context.getResources().getDisplayMetrics().heightPixels;
-        int height=Math.min(dp(78)*Math.max(1,recentTurns.size()+pendingRows.size()),Math.min(dp(300),Math.max(dp(78),screenH-dp(220))));
+        int desired=0;for(Object row:displayRows)desired+=dp(row instanceof BoardHeader?28:row instanceof Turn?64:78);int height=Math.min(Math.max(dp(78),desired),Math.min(dp(300),Math.max(dp(78),screenH-dp(220))));
         turnList.getLayoutParams().height=height;turnList.requestLayout();
         boolean allowed=selectedTurn!=null&&confirmedId==selectedTurn.id;
         chartButton.setEnabled(allowed);chartButton.setAlpha(allowed?1f:.4f);mtkButton.setEnabled(allowed);mtkButton.setAlpha(allowed?1f:.4f);
-        if(anchor>=0&&explicitSelection){for(int k=0;k<recentTurns.size();k++)if(recentTurns.get(k).id==anchor){turnList.setSelectionFromTop(k+pendingRows.size(),offset);break;}}
-        else if(!explicitSelection)turnList.setSelection(0);
+        if(anchor!=null){for(int k=0;k<displayRows.size();k++)if(rowKey(displayRows.get(k)).equals(anchor)){turnList.setSelectionFromTop(k,offset);break;}}
     }
     private final class TurnAdapter extends BaseAdapter{
-        public int getCount(){return pendingRows.size()+recentTurns.size();}
-        public Object getItem(int p){return p<pendingRows.size()?pendingRows.get(p):recentTurns.get(p-pendingRows.size());}
-        public long getItemId(int p){return p<pendingRows.size()?-1L-Long.parseLong(pendingRows.get(p).optString("code")):recentTurns.get(p-pendingRows.size()).id;}
-        public boolean hasStableIds(){return true;}
+        public int getCount(){return displayRows.size();}
+        public Object getItem(int p){return displayRows.get(p);}
+        public long getItemId(int p){return p;}
+        public boolean hasStableIds(){return false;}
+        public boolean areAllItemsEnabled(){return false;}
+        public boolean isEnabled(int p){return displayRows.get(p) instanceof Turn;}
         public View getView(int p,View old,ViewGroup parent){
-            if(p<pendingRows.size())return pendingRow(pendingRows.get(p));
-            Turn t=recentTurns.get(p-pendingRows.size());
+            Object item=getItem(p);
+            if(item instanceof BoardHeader){
+                BoardHeader b=(BoardHeader)item;
+                TextView h=text(b.board+"｜追蹤 "+b.pending+"｜確認 "+b.confirmed,13,gold);
+                h.setPadding(dp(6),0,dp(4),0);h.setMinHeight(dp(28));h.setSingleLine(true);h.setEllipsize(android.text.TextUtils.TruncateAt.END);h.setBackgroundColor(0xff30271d);h.setTag(rowKey(b));return h;
+            }
+            if(item instanceof org.json.JSONObject)return pendingRow((org.json.JSONObject)item);
+            Turn t=(Turn)item;
             LinearLayout row=new LinearLayout(context);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(3),dp(3),dp(3),dp(3));
-            row.setMinimumHeight(dp(56));row.setTag(t.id);
+            row.setMinimumHeight(dp(56));row.setTag(rowKey(t));
             boolean active=selectedTurn!=null&&selectedTurn.id==t.id,checked=confirmedId==t.id;
             GradientDrawable bg=new GradientDrawable();bg.setColor(active?0xff3d281b:0xff141414);bg.setCornerRadius(dp(3));if(active)bg.setStroke(dp(1),gold);row.setBackground(bg);
             TextView check=text(checked?"☑":"☐",19,checked?gold:0xff948570);check.setGravity(Gravity.CENTER);row.addView(check,new LinearLayout.LayoutParams(dp(27),-1));
@@ -297,7 +343,7 @@ final class FloatingWindow {
             TextView name=text(t.code.split("\\.",2)[0]+" "+t.name,16,pale);name.setSingleLine(true);name.setEllipsize(android.text.TextUtils.TruncateAt.END);detail.addView(name);
             String refPrice=Double.isFinite(t.referencePrice)&&t.referencePrice>0?String.format(Locale.TAIWAN,"%.2f",t.referencePrice):"待核";
             TextView when=text((t.observed>0?dateText(t.observed,"HH:mm:ss"):"時間待核")+"  參 "+refPrice,12,0xffc9baa0);when.setSingleLine(true);detail.addView(when);
-            TextView volume=text(sectors.getOrDefault(codeOnly(t.code),"未分類")+"｜"+t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setEllipsize(android.text.TextUtils.TruncateAt.END);volume.setSingleLine(true);detail.addView(volume);
+            TextView volume=text(t.lots+"張"+(t.verified?"":"*"),11,0xffc9baa0);volume.setEllipsize(android.text.TextUtils.TruncateAt.END);volume.setSingleLine(true);detail.addView(volume);
             row.addView(detail,new LinearLayout.LayoutParams(0,-2,1));
             LinearLayout prediction=new LinearLayout(context);prediction.setOrientation(LinearLayout.VERTICAL);prediction.setGravity(Gravity.RIGHT|Gravity.CENTER_VERTICAL);
             boolean live=activeIds.contains(t.id)&&ScoutStatus.alertHours(System.currentTimeMillis());
