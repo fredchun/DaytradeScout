@@ -13,6 +13,16 @@ Window {
     property string selectedCode:""
     property real selectedId:-1
     property real checkedId:-1
+    property bool selectedAttack:false
+    readonly property string manualAttackSymbol: {
+        if (!selectedAttack || !selectedCode) return ""
+        var activeRows=rows(true)
+        for (var i=0;i<activeRows.length;i++) {
+            var r=activeRows[i]
+            if (!r.heading && r.code===selectedCode && /^[0-9]{4,6}\.(TW|TWO)$/.test(r.symbol||"")) return r.symbol
+        }
+        return ""
+    }
     property double clockSec:Date.now()/1000
     readonly property color gold:"#d6b77c"
     readonly property color pale:"#e8dfcf"
@@ -43,7 +53,11 @@ Window {
     }
     function tone(r){return r.tone==="up"?"#ef6558":r.tone==="down"?"#42b77b":r.tone==="wait"?"#e5a347":r.tone==="quiet"?"#999999":gold}
     function marketColor(s){return s.indexOf("待核")>=0?gold:s.indexOf(" -")>=0?"#42b77b":s.indexOf(" +")>=0?"#ef6558":pale}
-    function select(r){selectedCode=r.code;selectedId=r.id||-1;checkedId=-1}
+    function select(r,attack){selectedCode=r.code;selectedId=r.id||-1;selectedAttack=attack;checkedId=-1}
+    function isSelected(r,attack){
+        if(r.heading || attack!==selectedAttack)return false
+        return attack ? selectedCode===r.code : (r.confirmed?selectedId===r.id:selectedCode===r.code&&selectedId<0)
+    }
     Component.onCompleted:if(Qt.platform.os==="android")Qt.callLater(function(){overlayBridge.startDashboard();refresh()})
     Timer{interval:1000;running:win.visible&&Qt.application.state===Qt.ApplicationActive;repeat:true;onTriggered:win.refresh()}
     component SectorList:ListView{
@@ -51,8 +65,8 @@ Window {
                     delegate:Rectangle{
                         id:itemCard;required property var modelData
                         width:list.width;height:modelData.heading?(modelData.sector?24:28):modelData.confirmed?80:modelData.tracking?62:87
-                        color:modelData.heading?"#30271d":(modelData.confirmed?win.selectedId===modelData.id:win.selectedCode===modelData.code&&win.selectedId<0)?"#38271c":"#1e1e1e"
-                        border.color:modelData.heading?"#473923":(modelData.confirmed?win.selectedId===modelData.id:win.selectedCode===modelData.code&&win.selectedId<0)?win.gold:"#302c26";radius:3
+                        color:modelData.heading?"#30271d":win.isSelected(modelData,list.attackLayer)?"#38271c":"#1e1e1e"
+                        border.color:modelData.heading?"#473923":win.isSelected(modelData,list.attackLayer)?win.gold:"#302c26";radius:3
                         Text{visible:!!modelData.heading;anchors.verticalCenter:parent.verticalCenter;anchors.left:parent.left;anchors.leftMargin:6;width:parent.width-12;text:modelData.label||"";elide:Text.ElideRight;color:win.gold;font.pixelSize:14}
                         Column{
                             visible:!modelData.heading;anchors.fill:parent;anchors.margins:6;spacing:4
@@ -69,7 +83,7 @@ Window {
                             }
                             Text{width:parent.width;elide:Text.ElideRight;color:"#c9baa0";font.pixelSize:12;text:modelData.confirmed?((modelData.lots||0)+"張｜"+(modelData.angle!=null?Number(modelData.angle).toFixed(1)+"°":"盤口")):modelData.tracking?((modelData.lots!=null?modelData.lots+"張｜":"")+(modelData.shape||"追蹤")):("成交 "+Math.min(3,modelData.trades||0)+"/3｜同向 "+(modelData.moves||0)+"/2")}
                         }
-                        MouseArea{anchors.fill:parent;enabled:!modelData.heading;onClicked:win.select(modelData);onDoubleClicked:{win.select(modelData);if(modelData.confirmed)win.checkedId=modelData.id}}
+                        MouseArea{anchors.fill:parent;enabled:!modelData.heading;onClicked:win.select(modelData,list.attackLayer);onDoubleClicked:{win.select(modelData,list.attackLayer);if(modelData.confirmed)win.checkedId=modelData.id}}
                     }
                 }
     component GoldButton:Rectangle{
@@ -128,7 +142,7 @@ Window {
                     SectorList{anchors.top:attackTitle.bottom;width:parent.width;height:splitArea.usable*(1-win.splitRatio);attackLayer:true}
                 }
                 Row{id:footer;width:parent.width;height:40;spacing:4
-                    GoldButton{width:(parent.width-8)/3;height:40;label:"看圖驗證";available:win.checkedId>0;onTapped:overlayBridge.openHistory(win.checkedId,win.selectedCode,false)}
+                    GoldButton{width:(parent.width-8)/3;height:40;label:"看圖驗證";available:win.checkedId>0||win.manualAttackSymbol!=="";onTapped:{if(win.checkedId>0)overlayBridge.openHistory(win.checkedId,win.selectedCode,false);else if(win.manualAttackSymbol!=="")overlayBridge.openHistory(-1,win.manualAttackSymbol,false)}}
                     GoldButton{width:(parent.width-8)/3;height:40;label:"盤後複盤";onTapped:overlayBridge.openHistory(-1,"",false)}
                     GoldButton{width:(parent.width-8)/3;height:40;label:"三竹";available:win.checkedId>0;onTapped:overlayBridge.openHistory(win.checkedId,win.selectedCode,true)}
                 }
