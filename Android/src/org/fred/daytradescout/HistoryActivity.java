@@ -411,15 +411,36 @@ public final class HistoryActivity extends Activity {
         double a=m.optDouble("turn_angle",m.optDouble("stock_angle",Double.NaN));
         return (e.kind.equals("ATTACK")?"｜種子角 ":"｜個股角 ")+(Double.isFinite(a)?String.format(Locale.TAIWAN,"%+.1f°",a):"待核");
     }
+    // The manual price must come only from the frozen original quote, never from later verification or yesterday close.
+    private static JSONObject manualQuote(Event e){
+        if(e==null||!"MANUAL".equals(e.kind))return null;
+        JSONObject q=e.original.optJSONObject("trade_evidence");if(q==null)return null;
+        double price=q.optDouble("quote_price",Double.NaN);long ts=q.optLong("quote_ts"),received=q.optLong("quote_received_ts");
+        String precision=q.optString("quote_time_precision");
+        if(!Double.isFinite(price)||price<=0||ts<=0||received<ts||received>e.cut||received-ts>120||!day(ts).equals(day(e.cut)))return null;
+        if(!"SECOND".equals(precision)&&!"MINUTE".equals(precision))return null;
+        if(!("https://tw.stock.yahoo.com/quote/"+e.symbol).equals(q.optString("quote_source")))return null;
+        return q;
+    }
+    private static String manualQuoteLine(Event e){
+        JSONObject q=manualQuote(e);
+        if(q!=null){long ts=q.optLong("quote_ts");boolean second="SECOND".equals(q.optString("quote_time_precision"));
+            return "取樣報價 "+price(q.optDouble("quote_price"))+" 元｜"+dt(ts).format(second?HMS:HM)+(second?"":"（僅分）")+(e.cut-ts>120?"｜報價較舊":"");}
+        JSONObject last=null;for(JSONObject b:rows(arr(e.original,"stock")))if(time(b)+60<=e.cut&&day(time(b)).equals(day(e.cut))&&Double.isFinite(num(b,"c"))&&num(b,"c")>0&&(last==null||time(b)>time(last)))last=b;
+        return "取樣報價未記錄"+(last==null?"":"\n"+dt(time(last)+60).format(HM)+" 完整1分K收 "+price(num(last,"c"))+" 元（非取樣價）");
+    }
     private void updateInfo(){
         if(event==null)return;
         JSONArray original=arr(event.original,"stock");String title=event.kind.equals("DEMO")?"純模擬":event.kind.equals("REPLAY")?"事後回放｜非當時警報":event.kind.startsWith("L")?"Scout "+event.kind+"｜原始警報":directionalEvent(event)?frozenTurnForecast(event):"人工取樣｜非警報";
-        if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(directionalEvent(event)&&metrics!=null){info.setText(title+eventAngle(event,metrics)+eventTimes(event)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
+        if(event.external==null){JSONObject metrics=event.original.optJSONObject("metrics");if(directionalEvent(event)&&metrics!=null){info.setText(title+eventAngle(event,metrics)+eventTimes(event)+turnPriceEvidence(event)+researchLine(event));return;}if(metrics!=null&&"DOM_WATCH".equals(metrics.optString("route"))){info.setText(title+"｜五檔提前偵察\n三次複查證據已保存｜原始K線未取得，不補畫");return;}long age=original.length()==0?0:event.cut-time(original.optJSONObject(original.length()-1))-60;if("MANUAL".equals(event.kind))info.setText(title+"｜K落後 "+age+"秒"+(age>120?"｜過期":"")+"\n"+manualQuoteLine(event));else info.setText(title+"｜待核\n取樣落後 "+age+" 秒"+(age>120?"｜過期":""));return;}
         HashMap<Long,JSONObject> lookup=new HashMap<>();for(JSONObject b:rows(arr(event.external,"stock")))lookup.put(time(b),b);
         int same=0,diff=0,missing=0,vol=0;double ref=Double.NaN;
         for(JSONObject b:rows(original)){if(time(b)+60>event.cut)continue;ref=num(b,"c");JSONObject c=lookup.get(time(b));if(c==null){missing++;continue;}boolean ok=true;for(String k:new String[]{"o","h","l","c"})if(Math.abs(num(b,k)-num(c,k))>0.0001)ok=false;if(ok)same++;else diff++;if(Double.isFinite(num(b,"v"))&&Double.isFinite(num(c,"v"))&&num(b,"v")!=num(c,"v"))vol++;}
-        StringBuilder out=new StringBuilder(title+"｜"+event.source+"\nOHLC 同"+same+" 異"+diff+" 缺"+missing+"｜量差"+vol+"\n");
+        StringBuilder out=new StringBuilder(title+"｜"+event.source+"\n");
+        if("MANUAL".equals(event.kind))out.append(manualQuoteLine(event)).append("\n");
+        out.append("OHLC 同").append(same).append(" 異").append(diff).append(" 缺").append(missing).append("｜量差").append(vol).append("\n");
         JSONObject em=event.original.optJSONObject("metrics");if(em!=null&&em.optDouble("reference_price",0)>0)ref=em.optDouble("reference_price");
+        if("MANUAL".equals(event.kind)){JSONObject q=manualQuote(event);ref=q==null?Double.NaN:q.optDouble("quote_price",Double.NaN);}
         for(int n:ScoutRules.VERIFY_MINUTES){long end=ScoutRules.verifyEnd(event.cut,n);JSONObject b=lookup.get(end-60);out.append(n).append("分 ").append(b!=null&&end<=now()&&day(time(b)).equals(day(event.cut))&&Double.isFinite(ref)&&ref>0?String.format(Locale.TAIWAN,"%+.2f%%",(num(b,"c")/ref-1)*100):"待").append("  ");}
         if(directionalEvent(event))out.append(eventTimes(event)).append(turnPriceEvidence(event)).append(researchLine(event));
         info.setText(out);
@@ -567,11 +588,14 @@ public final class HistoryActivity extends Activity {
     private static String csv(String s){return "\""+s.replace("\"","\"\"")+"\"";}
     private void export(){
         if(event==null){message("先選歷史");return;}
-        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,stock_name,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty,market_node_time,market_amount_yi,market_cumulative_yi,direction_research_json\n");
+        StringBuilder b=new StringBuilder("\ufeffevent_id,kind,symbol,stock_name,event_time,dataset,source,source_url,fetched_time,bar_time,open,high,low,close,volume_raw,stock_lots_estimate,bb_mid,bb_upper,bb_lower,volume_source,volume_verified,pchome_raw_qty,market_node_time,market_amount_yi,market_cumulative_yi,direction_research_json,manual_quote_price,manual_quote_time,manual_quote_precision,manual_quote_received_time,manual_quote_source\n");
+        JSONObject frozenManualQuote=manualQuote(event);
         for(int i=0;i<2;i++){JSONObject p=i==0?event.original:event.external;if(p==null)continue;
             for(String series:new String[]{"stock","market"})for(JSONObject x:rows(arr(p,series))){
                 b.append(event.id).append(',').append(csv(event.kind)).append(',').append(csv(event.symbol)).append(',').append(csv(event.name)).append(',').append(csv(stamp(event.cut))).append(',').append(csv((i==0?"original":"external")+"_"+series)).append(',').append(csv(p.optString("source",i==0?event.kind:event.source))).append(',').append(csv(p.optString(series.equals("stock")?"source_url":"market_url"))).append(',').append(csv(stamp(p.optLong(series.equals("stock")?"fetched_ts":"market_fetched_ts",event.cut)))).append(',').append(csv(stamp(time(x))));
-                for(String k:new String[]{"o","h","l","c","v"})b.append(',').append(x.optString(k,""));b.append(',').append(series.equals("stock")&&Double.isFinite(num(x,"v"))?Double.toString(num(x,"v")/1000):"");for(String k:new String[]{"mid","upper","lower"})b.append(',').append(x.optString(k,""));b.append(',').append(csv(x.optString("volume_source",p.optString("source","")))).append(',').append(x.optString("volume_verified","")).append(',').append(x.optString("pchome_raw_qty",""));b.append(',').append(x.has("market_node_ts")?csv(stamp(x.optLong("market_node_ts"))):"").append(',').append(x.optString("market_amount_yi","")).append(',').append(x.optString("market_cumulative_yi",""));JSONObject rr=research(event);b.append(',').append(i==0&&series.equals("stock")&&rr!=null&&time(x)+60==rr.optLong("feature_end_ts")?csv(rr.toString()):"");b.append('\n');
+                for(String k:new String[]{"o","h","l","c","v"})b.append(',').append(x.optString(k,""));b.append(',').append(series.equals("stock")&&Double.isFinite(num(x,"v"))?Double.toString(num(x,"v")/1000):"");for(String k:new String[]{"mid","upper","lower"})b.append(',').append(x.optString(k,""));b.append(',').append(csv(x.optString("volume_source",p.optString("source","")))).append(',').append(x.optString("volume_verified","")).append(',').append(x.optString("pchome_raw_qty",""));b.append(',').append(x.has("market_node_ts")?csv(stamp(x.optLong("market_node_ts"))):"").append(',').append(x.optString("market_amount_yi","")).append(',').append(x.optString("market_cumulative_yi",""));JSONObject rr=research(event);b.append(',').append(i==0&&series.equals("stock")&&rr!=null&&time(x)+60==rr.optLong("feature_end_ts")?csv(rr.toString()):"");
+                if(frozenManualQuote==null)b.append(",,,,,");else b.append(',').append(frozenManualQuote.optDouble("quote_price")).append(',').append(csv(stamp(frozenManualQuote.optLong("quote_ts")))).append(',').append(csv(frozenManualQuote.optString("quote_time_precision"))).append(',').append(csv(stamp(frozenManualQuote.optLong("quote_received_ts")))).append(',').append(csv(frozenManualQuote.optString("quote_source")));
+                b.append('\n');
             }}
         pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+"_"+event.symbol+"_"+event.name.replaceAll("[^\\p{L}\\p{N}._-]","_")+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
