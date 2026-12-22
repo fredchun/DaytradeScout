@@ -34,6 +34,23 @@ public:
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([id,symbol]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto code=QJniObject::fromString(symbol);if(ctx.isValid())ctx.callMethod<void>("openScoutReview",jlong(id),code.object<jstring>());return {};});
 #endif
     }
+    Q_INVOKABLE bool autoObservation() const {
+#ifdef Q_OS_ANDROID
+        auto ctx=QNativeInterface::QAndroidApplication::context();
+        if(ctx.isValid())return ctx.callMethod<jboolean>("scoutAutoObservation");
+#endif
+        return false;
+    }
+    Q_INVOKABLE void setAutoObservation(bool enabled){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([enabled]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();if(ctx.isValid())ctx.callMethod<void>("setScoutAutoObservation",jboolean(enabled));return {};});
+#endif
+    }
+    Q_INVOKABLE void openObservation(const QString &symbol){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([symbol]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto code=QJniObject::fromString(symbol);if(ctx.isValid())ctx.callMethod<void>("openScoutObservation",code.object<jstring>());return {};});
+#endif
+    }
     Q_INVOKABLE void setSource(const QString &source){
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([source]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(source);if(ctx.isValid())ctx.callMethod<void>("setScoutSource",val.object<jstring>());return {};});

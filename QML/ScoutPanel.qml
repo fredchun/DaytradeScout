@@ -15,15 +15,8 @@ Window {
     property real selectedId:-1
     property real checkedId:-1
     property bool selectedAttack:false
-    readonly property string manualAttackSymbol: {
-        if (!selectedAttack || !selectedCode) return ""
-        var activeRows=rows(true)
-        for (var i=0;i<activeRows.length;i++) {
-            var r=activeRows[i]
-            if (!r.heading && r.code===selectedCode && /^[0-9]{4,6}\.(TW|TWO)$/.test(r.symbol||"")) return r.symbol
-        }
-        return ""
-    }
+    property bool automaticObservation:false
+    readonly property bool observationAvailable: /^[0-9]{4,6}(\.(TW|TWO))?$/.test(selectedSymbol)
     property double clockSec:Date.now()/1000
     readonly property color gold:"#d6b77c"
     readonly property color pale:"#e8dfcf"
@@ -59,7 +52,7 @@ Window {
         if(r.heading || attack!==selectedAttack)return false
         return attack ? selectedCode===r.code : (r.confirmed?selectedId===r.id:selectedCode===r.code&&selectedId<0)
     }
-    Component.onCompleted:if(Qt.platform.os==="android")Qt.callLater(function(){overlayBridge.startDashboard();refresh()})
+    Component.onCompleted:if(Qt.platform.os==="android")Qt.callLater(function(){automaticObservation=overlayBridge.autoObservation();overlayBridge.startDashboard();refresh()})
     Timer{interval:1000;running:win.visible&&Qt.application.state===Qt.ApplicationActive;repeat:true;onTriggered:win.refresh()}
     component SectorList:ListView{
                     id:list;clip:true;spacing:4;property bool attackLayer:false;model:win.rows(attackLayer)
@@ -113,6 +106,7 @@ Window {
                     GoldButton{width:parent.width;height:42;label:"啟動主畫面巡邏";onTapped:overlayBridge.startDashboard()}
                     GoldButton{width:parent.width;height:42;label:"共用 SQL 資料授權";onTapped:overlayBridge.openDataAccess()}
                     GoldButton{width:parent.width;height:42;label:"成交量來源："+(win.snapshot.source||"PChome");onTapped:overlayBridge.setSource(win.snapshot.source==="Yahoo"?"PChome":"Yahoo")}
+                    GoldButton{width:parent.width;height:42;label:"大富貴觀盤："+(win.automaticObservation?"全自動":"手動");onTapped:{win.automaticObservation=!win.automaticObservation;overlayBridge.setAutoObservation(win.automaticObservation)}}
                     GoldButton{width:parent.width;height:42;label:"結束偵察機（需確認）";onTapped:overlayBridge.stopOverlay()}
                     GoldButton{width:parent.width;height:42;label:"小雷達透明度";onTapped:overlayBridge.cycleIconOpacity()}
                     Text{text:"點擊桌面小雷達返回主畫面。只讀大富貴資料。";color:"#aaa";font.pixelSize:13;width:parent.width;wrapMode:Text.Wrap}
@@ -139,11 +133,11 @@ Window {
                             onReleased:uiSettings.splitRatio=win.splitRatio
                         }
                     }
-                    Text{id:attackTitle;anchors.top:handle.bottom;width:parent.width;height:23;text:"攻擊核驗｜15秒";color:win.gold;font.pixelSize:15}
+                    Text{id:attackTitle;anchors.top:handle.bottom;width:parent.width;height:23;text:"攻擊核驗｜15秒"+(win.automaticObservation?"｜自動觀盤":"");color:win.gold;font.pixelSize:15}
                     SectorList{anchors.top:attackTitle.bottom;width:parent.width;height:splitArea.usable*(1-win.splitRatio);attackLayer:true}
                 }
                 Row{id:footer;width:parent.width;height:40;spacing:4
-                    GoldButton{width:(parent.width-8)/3;height:40;label:"看圖驗證";available:win.checkedId>0||win.manualAttackSymbol!=="";onTapped:{if(win.checkedId>0)overlayBridge.openHistory(win.checkedId,win.selectedCode,false);else if(win.manualAttackSymbol!=="")overlayBridge.openHistory(-1,win.manualAttackSymbol,false)}}
+                    GoldButton{width:(parent.width-8)/3;height:40;label:"大富貴";available:win.observationAvailable;onTapped:overlayBridge.openObservation(win.selectedSymbol)}
                     GoldButton{width:(parent.width-8)/3;height:40;label:"盤後複盤";onTapped:overlayBridge.openReview(win.selectedId,win.selectedSymbol)}
                     GoldButton{width:(parent.width-8)/3;height:40;label:"三竹";available:win.checkedId>0;onTapped:overlayBridge.openHistory(win.checkedId,win.selectedCode,true)}
                 }

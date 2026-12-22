@@ -13,7 +13,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
-    <queries><package android:name="com.mtk"/></queries>
+    <queries><package android:name="com.mtk"/><package android:name="org.localtools.stockworkbench"/></queries>
     <supports-screens
         android:anyDensity="true"
         android:largeScreens="true"

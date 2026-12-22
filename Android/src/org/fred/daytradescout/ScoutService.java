@@ -43,7 +43,7 @@ public class ScoutService extends Service {
                 @Override public void tracking(java.util.List<String> rows){if(overlay!=null)overlay.setTracking(rows);}
                 @Override public void pending(java.util.List<String> rows){if(overlay!=null)overlay.setPending(rows);}
                 @Override public void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){if(overlay!=null)overlay.setMetadata(counts,sectors);}
-                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);}
+                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);if(volumeVerified&&(direction==1||direction==-1))DfgObservation.launch(ScoutService.this,code,true,eventId,confirmed);}
             });patrol.start();}
         } catch(Exception e){
             Log.e("DayTradeScout","Overlay failed",e);
