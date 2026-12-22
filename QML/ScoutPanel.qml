@@ -11,6 +11,7 @@ Window {
     property string rawState:""
     property bool settings:false
     property string selectedCode:""
+    property string selectedSymbol:""
     property real selectedId:-1
     property real checkedId:-1
     property bool selectedAttack:false
@@ -53,7 +54,7 @@ Window {
     }
     function tone(r){return r.tone==="up"?"#ef6558":r.tone==="down"?"#42b77b":r.tone==="wait"?"#e5a347":r.tone==="quiet"?"#999999":gold}
     function marketColor(s){return s.indexOf("待核")>=0?gold:s.indexOf(" -")>=0?"#42b77b":s.indexOf(" +")>=0?"#ef6558":pale}
-    function select(r,attack){selectedCode=r.code;selectedId=r.id||-1;selectedAttack=attack;checkedId=-1}
+    function select(r,attack){selectedCode=r.code;selectedSymbol=r.symbol||r.code||"";selectedId=r.id||-1;selectedAttack=attack;checkedId=-1}
     function isSelected(r,attack){
         if(r.heading || attack!==selectedAttack)return false
         return attack ? selectedCode===r.code : (r.confirmed?selectedId===r.id:selectedCode===r.code&&selectedId<0)
@@ -143,7 +144,7 @@ Window {
                 }
                 Row{id:footer;width:parent.width;height:40;spacing:4
                     GoldButton{width:(parent.width-8)/3;height:40;label:"看圖驗證";available:win.checkedId>0||win.manualAttackSymbol!=="";onTapped:{if(win.checkedId>0)overlayBridge.openHistory(win.checkedId,win.selectedCode,false);else if(win.manualAttackSymbol!=="")overlayBridge.openHistory(-1,win.manualAttackSymbol,false)}}
-                    GoldButton{width:(parent.width-8)/3;height:40;label:"盤後複盤";onTapped:overlayBridge.openHistory(-1,"",false)}
+                    GoldButton{width:(parent.width-8)/3;height:40;label:"盤後複盤";onTapped:overlayBridge.openReview(win.selectedId,win.selectedSymbol)}
                     GoldButton{width:(parent.width-8)/3;height:40;label:"三竹";available:win.checkedId>0;onTapped:overlayBridge.openHistory(win.checkedId,win.selectedCode,true)}
                 }
             }
