@@ -11,7 +11,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
 
-/** Desktop shortcut and read-only dashboard snapshot. No expanded legacy screen. */
+/** Original floating shortcut, read-only dashboard and latest automatic observation notice. */
 final class FloatingWindow {
     private final Context context;
     private final WindowManager wm;
@@ -21,6 +21,17 @@ final class FloatingWindow {
     private TextView badgeView;
     private WindowManager.LayoutParams params;
     private boolean attached=false;
+    private LinearLayout noticeView;
+    private AutoEvidence autoEvidence;
+    private static final class AutoEvidence {
+        final long id,confirmed,priceTs;
+        final String code,name,route,source;
+        final double price;
+        final int direction;
+        AutoEvidence(long id,String code,String name,long confirmed,double price,long priceTs,int direction,String route,String source){
+            this.id=id;this.code=code;this.name=name;this.confirmed=confirmed;this.price=price;this.priceTs=priceTs;this.direction=direction;this.route=route;this.source=source;
+        }
+    }
     private float iconAlpha=.78f;
     private static final class Turn {
         final long id,confirmed,lots,observed;final String code,name;final double angle,referencePrice;final boolean verified;final int direction,researchDirection;
@@ -58,7 +69,7 @@ final class FloatingWindow {
         }catch(Exception ignored){}
     }
 
-    void setDashboardVisible(boolean visible){if(root==null)return;root.setVisibility(visible?View.GONE:View.VISIBLE);if(!visible){clamp();update();}}
+    void setDashboardVisible(boolean visible){if(visible)minimizeNotice();if(root==null)return;root.setVisibility(visible?View.GONE:View.VISIBLE);if(!visible){clamp();update();}}
     void setActive(java.util.Set<Long> ids){
         if(!ScoutStatus.alertHours(System.currentTimeMillis()))ids=java.util.Collections.emptySet();
         if(activeIds.equals(ids))return;activeIds=new java.util.HashSet<>(ids);refreshStatus();publishDashboard();
@@ -75,7 +86,7 @@ final class FloatingWindow {
         int screen=context.getResources().getDisplayMetrics().widthPixels;
         params=new WindowManager.LayoutParams(dp(48),dp(48),WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.LEFT;params.x=Math.max(0,screen-params.width-dp(8));params.y=dp(100);
-        root.setOnClickListener(v->openDashboard(false));
+        root.setOnClickListener(v->{if(noticeView!=null)minimizeNotice();else if(autoEvidence!=null)expandNotice();else openDashboard(false);});
         root.setOnTouchListener(new View.OnTouchListener(){
             float x,y;int px,py;boolean dragged;final int slop=ViewConfiguration.get(context).getScaledTouchSlop();
             public boolean onTouch(View v,MotionEvent e){
@@ -89,6 +100,53 @@ final class FloatingWindow {
             }
         });
         restoreToday();clamp();wm.addView(root,params);attached=true;refreshStatus();publishDashboard();handler.postDelayed(ticker,5000);
+    }
+    void recordAutoEvidence(long id,String code,String name,long confirmed,double price,long priceTs,int direction,String route,String source){
+        if(Looper.myLooper()!=Looper.getMainLooper()){handler.post(()->recordAutoEvidence(id,code,name,confirmed,price,priceTs,direction,route,source));return;}
+        if(!attached||id<=0||confirmed<=0||priceTs<=0||priceTs>confirmed||!Double.isFinite(price)||price<=0||(direction!=1&&direction!=-1))return;
+        minimizeNotice();
+        autoEvidence=new AutoEvidence(id,code,name,confirmed,price,priceTs,direction,route,source);
+        refreshStatus();
+    }
+    void dismissAutoEvidence(long id){
+        if(autoEvidence==null||autoEvidence.id!=id)return;
+        minimizeNotice();autoEvidence=null;refreshStatus();
+    }
+    private TextView noticeText(String value,int size,int color){
+        TextView t=new TextView(context);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setPadding(0,dp(3),0,dp(3));return t;
+    }
+    private void minimizeNotice(){
+        if(noticeView!=null){try{wm.removeView(noticeView);}catch(RuntimeException ignored){}noticeView=null;}
+    }
+    private void expandNotice(){
+        final AutoEvidence e=autoEvidence;
+        if(e==null||!attached||ScoutService.dashboardVisible())return;
+        minimizeNotice();
+        LinearLayout card=new LinearLayout(context);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(8),dp(12),dp(8));
+        GradientDrawable bg=new GradientDrawable();bg.setColor(0xff32271e);bg.setCornerRadius(dp(8));bg.setStroke(dp(1),0xffd6b77c);card.setBackground(bg);
+        int tint=e.direction==1?0xffff7868:0xff75c49e;
+        card.addView(noticeText("Scout 自動觀盤｜"+(e.direction==1?"偏多":"偏空"),19,tint));
+        card.addView(noticeText(codeOnly(e.code)+" "+(e.name==null?"":e.name),23,Color.WHITE));
+        card.addView(noticeText("確認 "+dateText(e.confirmed,"HH:mm:ss")+"  "+String.format(Locale.TAIWAN,"$%.2f",e.price),20,0xffffe3aa));
+        card.addView(noticeText("成交 "+dateText(e.priceTs,"HH:mm:ss")+(e.source!=null&&!e.source.isEmpty()?"｜K線 "+e.source:"")+"｜#"+e.id,14,0xffffe3aa));
+        String route="TURN".equals(e.route)?"拐點":"DOM_WATCH".equals(e.route)?"五檔觀察":"攻擊";
+        card.addView(noticeText(route+"｜3筆成交・2次同向・1分K確認",15,Color.WHITE));
+        LinearLayout actions=new LinearLayout(context);actions.setOrientation(LinearLayout.HORIZONTAL);
+        String[] labels={"縮小","關閉","偵察機"};
+        for(int n=0;n<labels.length;n++){
+            final int action=n;
+            TextView b=noticeText(labels[n],16,0xffffdf99);
+            b.setGravity(Gravity.CENTER);b.setMinHeight(dp(44));
+            GradientDrawable buttonBg=new GradientDrawable();buttonBg.setColor(0xff25211e);buttonBg.setCornerRadius(dp(4));buttonBg.setStroke(dp(1),0xffbfa36a);b.setBackground(buttonBg);
+            actions.addView(b,new LinearLayout.LayoutParams(0,dp(44),1f));
+            b.setOnClickListener(v->{if(action==0)minimizeNotice();else if(action==1)dismissAutoEvidence(e.id);else{minimizeNotice();openDashboard(false);}});
+        }
+        card.addView(actions);
+        int width=Math.min(dp(330),context.getResources().getDisplayMetrics().widthPixels-dp(16));
+        WindowManager.LayoutParams lp=new WindowManager.LayoutParams(width,WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);
+        lp.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;lp.y=dp(48);
+        try{wm.addView(card,lp);noticeView=card;}catch(RuntimeException ignored){noticeView=null;}
     }
     private void openDashboard(boolean stop){
         try{
@@ -162,9 +220,11 @@ final class FloatingWindow {
     private void refreshStatus(){
         if(!attached||badgeView==null)return;
         int active=ScoutStatus.alertHours(System.currentTimeMillis())?activeIds.size():0;
-        badgeView.setVisibility(active>0?View.VISIBLE:View.GONE);
+        badgeView.setVisibility(active>0||autoEvidence!=null?View.VISIBLE:View.GONE);
         if(active>0){badgeView.setText(active>99?"99+":Integer.toString(active));badgeView.setBackgroundColor(0xffb62b35);}
-        idleIcon.setAlpha(active>0?1f:iconAlpha);
+        else if(autoEvidence!=null){badgeView.setText("●");badgeView.setBackgroundColor(0xff9c743a);}
+        idleIcon.setAlpha(active>0||autoEvidence!=null?1f:iconAlpha);
+        idleIcon.setContentDescription(autoEvidence!=null?"開啟 Scout 最新自動觀盤紀錄":"開啟當沖偵察機主畫面");
     }
-    void close(){handler.removeCallbacksAndMessages(null);if(attached){attached=false;try{wm.removeView(root);}catch(RuntimeException ignored){}}}
+    void close(){minimizeNotice();autoEvidence=null;handler.removeCallbacksAndMessages(null);if(attached){attached=false;try{wm.removeView(root);}catch(RuntimeException ignored){}}}
 }

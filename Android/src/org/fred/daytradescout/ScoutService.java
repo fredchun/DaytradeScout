@@ -15,7 +15,20 @@ public class ScoutService extends Service {
     static boolean dashboardVisible(){return dashboardVisible;}
     static void cycleIconOpacity(){if(instance!=null&&instance.overlay!=null)instance.overlay.cycleOpacity();}
     static void setDashboardVisible(boolean visible){dashboardVisible=visible;if(instance!=null&&instance.overlay!=null)instance.overlay.setDashboardVisible(visible);}
-    @Override public void onCreate(){super.onCreate();instance=this;}
+    private final BroadcastReceiver noticeDismiss=new BroadcastReceiver(){
+        @Override public void onReceive(Context context,Intent intent){
+            if("org.fred.daytradescout.DISMISS_NOTICE".equals(intent.getAction())&&overlay!=null)
+                overlay.dismissAutoEvidence(intent.getLongExtra("event_id",-1L));
+        }
+    };
+    private boolean noticeReceiverRegistered;
+    @Override public void onCreate(){
+        super.onCreate();instance=this;
+        IntentFilter filter=new IntentFilter("org.fred.daytradescout.DISMISS_NOTICE");
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(noticeDismiss,filter,Context.RECEIVER_EXPORTED);
+        else registerReceiver(noticeDismiss,filter);
+        noticeReceiverRegistered=true;
+    }
     // Reserved for verified live engine integration; currently no live producer.
     void publishSnapshot(ScoutStatus.Snapshot snapshot){
         new Handler(Looper.getMainLooper()).post(()->{if(overlay!=null)overlay.setSnapshot(snapshot);});
@@ -43,7 +56,7 @@ public class ScoutService extends Service {
                 @Override public void tracking(java.util.List<String> rows){if(overlay!=null)overlay.setTracking(rows);}
                 @Override public void pending(java.util.List<String> rows){if(overlay!=null)overlay.setPending(rows);}
                 @Override public void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){if(overlay!=null)overlay.setMetadata(counts,sectors);}
-                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection,long referencePriceTs,String triggerRoute,String source){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);if(volumeVerified&&(direction==1||direction==-1))DfgObservation.launch(ScoutService.this,code,true,eventId,confirmed,referencePrice,referencePriceTs,direction,triggerRoute,source);}
+                @Override public void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection,long referencePriceTs,String triggerRoute,String source){if(overlay!=null)overlay.showTurn(eventId,code,name,angle,confirmed,lots,volumeVerified,observed,referencePrice,direction,researchDirection);if(volumeVerified&&(direction==1||direction==-1)&&DfgObservation.launch(ScoutService.this,code,true,eventId,confirmed,referencePrice,referencePriceTs,direction,triggerRoute,source)&&overlay!=null)overlay.recordAutoEvidence(eventId,code,name,confirmed,referencePrice,referencePriceTs,direction,triggerRoute,source);}
             });patrol.start();}
         } catch(Exception e){
             Log.e("DayTradeScout","Overlay failed",e);
@@ -53,6 +66,7 @@ public class ScoutService extends Service {
         return START_NOT_STICKY;
     }
     @Override public void onDestroy(){
+        if(noticeReceiverRegistered){unregisterReceiver(noticeDismiss);noticeReceiverRegistered=false;}
         instance=null;dashboard="{}";
         if(patrol!=null){patrol.close();patrol=null;}
         if(overlay!=null){overlay.close();overlay=null;}
