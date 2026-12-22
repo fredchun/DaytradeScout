@@ -15,7 +15,7 @@ Window {
     property real selectedId:-1
     property real checkedId:-1
     property bool selectedAttack:false
-    property bool automaticObservation:false
+    property bool automaticObservation:true
     readonly property bool observationAvailable: /^[0-9]{4,6}(\.(TW|TWO))?$/.test(selectedSymbol)
     property double clockSec:Date.now()/1000
     readonly property color gold:"#d6b77c"
@@ -106,7 +106,7 @@ Window {
                     GoldButton{width:parent.width;height:42;label:"啟動主畫面巡邏";onTapped:overlayBridge.startDashboard()}
                     GoldButton{width:parent.width;height:42;label:"共用 SQL 資料授權";onTapped:overlayBridge.openDataAccess()}
                     GoldButton{width:parent.width;height:42;label:"成交量來源："+(win.snapshot.source||"PChome");onTapped:overlayBridge.setSource(win.snapshot.source==="Yahoo"?"PChome":"Yahoo")}
-                    GoldButton{width:parent.width;height:42;label:"大富貴觀盤："+(win.automaticObservation?"全自動":"手動");onTapped:{win.automaticObservation=!win.automaticObservation;overlayBridge.setAutoObservation(win.automaticObservation)}}
+                    GoldButton{width:parent.width;height:42;label:win.automaticObservation?"手動模式：關（全自動）":"手動模式：開（停止自動）";onTapped:{win.automaticObservation=!win.automaticObservation;overlayBridge.setAutoObservation(win.automaticObservation)}}
                     GoldButton{width:parent.width;height:42;label:"結束偵察機（需確認）";onTapped:overlayBridge.stopOverlay()}
                     GoldButton{width:parent.width;height:42;label:"小雷達透明度";onTapped:overlayBridge.cycleIconOpacity()}
                     Text{text:"點擊桌面小雷達返回主畫面。只讀大富貴資料。";color:"#aaa";font.pixelSize:13;width:parent.width;wrapMode:Text.Wrap}
@@ -133,7 +133,7 @@ Window {
                             onReleased:uiSettings.splitRatio=win.splitRatio
                         }
                     }
-                    Text{id:attackTitle;anchors.top:handle.bottom;width:parent.width;height:23;text:"攻擊核驗｜15秒"+(win.automaticObservation?"｜自動觀盤":"");color:win.gold;font.pixelSize:15}
+                    Text{id:attackTitle;anchors.top:handle.bottom;width:parent.width;height:23;text:"攻擊核驗｜15秒"+(win.automaticObservation?"｜自動觀盤":"｜手動觀盤");color:win.gold;font.pixelSize:15}
                     SectorList{anchors.top:attackTitle.bottom;width:parent.width;height:splitArea.usable*(1-win.splitRatio);attackLayer:true}
                 }
                 Row{id:footer;width:parent.width;height:40;spacing:4

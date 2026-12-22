@@ -17,7 +17,7 @@ final class DfgObservation {
     private static final String PREF="scout_observation";
     private static final long AUTO_COOLDOWN_MS=30000L;
     private static long lastAutoAt=-AUTO_COOLDOWN_MS, lastEvent=-1;
-    static boolean automatic(Context context){return context.getSharedPreferences(PREF,Context.MODE_PRIVATE).getBoolean("automatic",false);}
+    static boolean automatic(Context context){return context.getSharedPreferences(PREF,Context.MODE_PRIVATE).getBoolean("automatic",true);}
     static void setAutomatic(Context context,boolean enabled){context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putBoolean("automatic",enabled).apply();}
     static boolean valid(String symbol){return symbol!=null&&symbol.matches("[0-9]{4,6}(\\.(TW|TWO))?");}
     static boolean launch(Context context,String symbol,boolean automatic,long eventId,long confirmedSec){
