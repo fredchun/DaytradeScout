@@ -6,6 +6,9 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.*;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -31,6 +34,16 @@ public final class HistoryActivity extends Activity {
     private long lowerEventId=-1;
     private JSONArray lowerBars=new JSONArray();
     private String lowerLabel="尚無資料";
+    private final Handler lowerHandler=new Handler(Looper.getMainLooper());
+    private boolean lowerVisible,lowerBusy;
+    private long lowerLastAttemptMs;
+    private static final long LOWER_POLL_MS=5000,LOWER_RETRY_MS=20000;
+    private final Runnable lowerPoll=new Runnable(){@Override public void run(){
+        if(!lowerVisible||isFinishing()||isDestroyed())return;
+        Event e=event;
+        if(lowerRefreshDue(e,now(),SystemClock.elapsedRealtime(),lowerBusy,lowerBars,lowerLastAttemptMs))loadLower(e,true);
+        lowerHandler.postDelayed(this,LOWER_POLL_MS);
+    }};
     private SQLiteDatabase db;
     private EditText symbol;
     private TextView info,status,stockTitle;
@@ -249,7 +262,7 @@ public final class HistoryActivity extends Activity {
             @Override public View getDropDownView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getDropDownView(p,v,g);t.setSingleLine(false);t.setMaxLines(2);t.setTextSize(15);return t;}};
         a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);selector.setEnabled(manual==null);loading=false;
         if(manual!=null){
-            ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerEventId=-1;lowerBars=new JSONArray();lowerLabel="尚無資料";
+            ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerBusy=false;lowerLastAttemptMs=0;lowerEventId=-1;lowerBars=new JSONArray();lowerLabel="尚無資料";
             event=null;cursor=null;symbol.setText(manual);stockTitle.setText(manual+"  "+stockName(manual,null));stockTitle.setVisibility(View.VISIBLE);
             info.setText("人工查圖｜非警報｜不代表攻擊成立");chart.resetViewport();chart.invalidate();
         }else if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");stockTitle.setVisibility(View.GONE);chart.invalidate();}
@@ -260,15 +273,39 @@ public final class HistoryActivity extends Activity {
             event=e;stockTitle.setText(e.symbol+"  "+e.name);stockTitle.setVisibility(View.VISIBLE);symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
         }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
     }
+    // One minute candle is live after it has closed, not an unfinished price guess.
+    private static long expectedLowerEnd(Event e,long ts){
+        if(e==null||"DEMO".equals(e.kind)||"REPLAY".equals(e.kind)||e.cut>ts||!day(e.cut).equals(day(ts)))return 0;
+        ZonedDateTime z=dt(ts);int minute=z.getHour()*60+z.getMinute();
+        // Allow a short post-close catch-up for the last completed candle; the ordinary historical route labels its source.
+        if(z.getDayOfWeek().getValue()>5||minute<540||minute>=813)return 0;
+        long op=open(day(ts)),expected=Math.min(op+270*60,((ts-5)/60)*60);
+        return expected>=op+60?expected:0;
+    }
+    private static long latestLowerEnd(JSONArray bars){
+        long last=0;for(JSONObject b:rows(bars))if(time(b)>0&&Double.isFinite(num(b,"c"))&&num(b,"c")>0)last=Math.max(last,time(b)+60);
+        return last;
+    }
+    private static boolean lowerRefreshDue(Event e,long ts,long elapsed,boolean busy,JSONArray bars,long lastAttempt){
+        long expected=expectedLowerEnd(e,ts);
+        return expected>0&&!busy&&latestLowerEnd(bars)<expected&&elapsed-lastAttempt>=LOWER_RETRY_MS;
+    }
+    private static String lowerTime(JSONArray bars){long t=latestLowerEnd(bars);return t>0?dt(t).format(HM):"待核";}
     private void loadLower(Event e,boolean force){
-        if(e==null)return;
-        if(!force&&lowerEventId==e.id)return;
-        lowerEventId=e.id;final long generation=++lowerGeneration;
-        if(lowerTask!=null)lowerTask.cancel(true);
-        lowerBars=arr(e.external,"stock");lowerLabel=lowerBars.length()>0?"已存1分K":"讀取1分K…";
+        if(e==null||isFinishing()||isDestroyed())return;
+        boolean same=lowerEventId==e.id;
+        if(same&&(!force||lowerBusy))return; // Never queue overlapping requests for one selected stock.
+        if(!same){
+            ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerBusy=false;
+            lowerEventId=e.id;lowerBars=arr(e.external,"stock");lowerLastAttemptMs=0;
+        }
+        if(e.kind.equals("DEMO")||e.kind.equals("REPLAY")){
+            lowerLabel=e.kind.equals("DEMO")?"模擬1分K":"回放1分K";chart.invalidate();return;
+        }
+        final long generation=++lowerGeneration;lowerBusy=true;lowerLastAttemptMs=SystemClock.elapsedRealtime();
+        lowerLabel=lowerBars.length()>0?"更新中｜截至 "+lowerTime(lowerBars):"讀取1分K…";
         if(directionalEvent(e))updateInfo();
         chart.invalidate();
-        if(e.kind.equals("DEMO")||e.kind.equals("REPLAY")){lowerLabel=e.kind.equals("DEMO")?"模擬1分K":"回放1分K";return;}
         final String sym=e.symbol,d=day(e.cut),source=ScoutPatrol.selectedSource(this);
         lowerTask=lowerWorker.submit(()->{
             if(generation!=lowerGeneration||Thread.currentThread().isInterrupted())return;
@@ -311,8 +348,9 @@ public final class HistoryActivity extends Activity {
             final JSONArray data=result;final String title=label;final String fail=error;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing()||generation!=lowerGeneration||event==null||event.id!=e.id)return;
-                if(data!=null){lowerBars=data;lowerLabel=title;}
-                else lowerLabel=lowerBars.length()>0?"已存1分K｜更新失敗":"1分K待核｜點標題重試："+(fail==null?"來源暫無資料":fail);
+                lowerBusy=false;
+                if(data!=null&&latestLowerEnd(data)>=latestLowerEnd(lowerBars)){lowerBars=data;lowerLabel=title+"｜截至 "+lowerTime(data);}
+                else lowerLabel=lowerBars.length()>0?"截至 "+lowerTime(lowerBars)+"｜更新待核（保留）":"1分K待核｜點標題重試："+(fail==null||fail.isEmpty()?"來源暫無資料":fail);
                 if(directionalEvent(event))updateInfo();
                 chart.invalidate();
             });
@@ -600,9 +638,9 @@ public final class HistoryActivity extends Activity {
         pendingCsv=b.toString().getBytes(StandardCharsets.UTF_8);pendingName="event_"+event.id+"_"+event.symbol+"_"+event.name.replaceAll("[^\\p{L}\\p{N}._-]","_")+".csv";Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("text/csv").putExtra(Intent.EXTRA_TITLE,pendingName);try{startActivityForResult(i,EXPORT);}catch(Exception e){pendingCsv=null;message("無法開啟匯出選擇器");}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request!=EXPORT)return;try{if(result==RESULT_OK&&data!=null&&pendingCsv!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"wt")){if(out==null)throw new IOException("無法寫入");out.write(pendingCsv);}message("已匯出 "+pendingName);}}catch(Exception e){message("匯出失敗："+e.getMessage());}finally{pendingCsv=null;}}
-    @Override protected void onResume(){super.onResume();ScoutService.setDashboardVisible(true);}
-    @Override protected void onPause(){ScoutService.setDashboardVisible(false);super.onPause();}
-    @Override protected void onDestroy(){lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
+    @Override protected void onResume(){super.onResume();ScoutService.setDashboardVisible(true);lowerVisible=true;lowerHandler.removeCallbacks(lowerPoll);lowerHandler.post(lowerPoll);}
+    @Override protected void onPause(){lowerVisible=false;lowerHandler.removeCallbacks(lowerPoll);ScoutService.setDashboardVisible(false);super.onPause();}
+    @Override protected void onDestroy(){lowerVisible=false;lowerHandler.removeCallbacks(lowerPoll);lowerGeneration++;if(lowerTask!=null)lowerTask.cancel(true);lowerWorker.shutdownNow();worker.shutdownNow();if(db!=null)db.close();super.onDestroy();}
     private final class Chart extends View{
         private long lowerStart,lowerEnd;
         private long viewStart=-1,viewSpan=1800;
@@ -623,13 +661,18 @@ public final class HistoryActivity extends Activity {
         private void rect(Canvas c,float l,float t,float r,float b,int color){p.setColor(color);c.drawRect(l,t,r,b,p);}
         @Override protected void onDraw(Canvas c){super.onDraw(c);c.drawColor(0xff101012);if(event==null){text(c,"尚無資料",dp(12),dp(30),GRAY,14);return;}
             long op=open(day(event.cut)),close=op+270*60;start=viewStart>=0?viewStart:whole?op:Math.max(op,Math.min(close-1800,(event.cut/60)*60-1200));end=viewStart>=0?start+viewSpan:whole?close:start+1800;left=dp(8);right=getWidth()-dp(53);if(right<=left)return;
-            JSONArray orig=arr(event.original,"stock"),ext=arr(event.external,"stock");
-            boolean inView=false;for(JSONArray series:new JSONArray[]{orig,ext})for(JSONObject b:rows(series))if(time(b)>=start&&time(b)<=end)inView=true;
+            JSONArray orig=arr(event.original,"stock"),ext=arr(event.external,"stock"),comparison=lowerEventId==event.id?lowerBars:ext;
+            // Keep the two charts on the same time axis and include new bars in the default window.
+            // Explicit panning/zooming stays in the user's control; 30分/全日 restores the automatic view.
+            if(viewStart<0&&!whole&&!"DEMO".equals(event.kind)&&!"REPLAY".equals(event.kind)&&day(event.cut).equals(day(now())))end=Math.min(close,Math.max(end,latestLowerEnd(comparison)+60));
+            boolean inView=false;for(JSONArray series:new JSONArray[]{orig,ext,comparison})for(JSONObject b:rows(series))if(time(b)>=start&&time(b)<=end)inView=true;
             if(!inView&&viewStart<0&&!whole&&orig.length()>0){long last=time(orig.optJSONObject(orig.length()-1));start=Math.max(op,Math.min(close-1800,last-1500));end=start+1800;}
             double lo=Double.POSITIVE_INFINITY,hi=Double.NEGATIVE_INFINITY,maxv=1;
             for(JSONArray a:new JSONArray[]{orig,ext})for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
             double stockBase=num(event.original,"baseline"),marketBase=num(event.original,"market_baseline");
             if(Double.isFinite(stockBase)&&Double.isFinite(marketBase)&&marketBase>0)for(JSONObject b:rows(arr(event.original,"market"))){long t=time(b)+300;double val=stockBase*num(b,"c")/marketBase;if(t>=start&&t<=end&&Double.isFinite(val)){lo=Math.min(lo,val);hi=Math.max(hi,val);}}
+            // A later window may contain only post-sample comparison bars. Do not suppress the bottom chart.
+            if(!Double.isFinite(lo)||!Double.isFinite(hi))for(JSONObject b:rows(comparison))if(time(b)>=start&&time(b)<=end){for(String k:new String[]{"l","h","upper","lower"}){double n=num(b,k);if(Double.isFinite(n)){lo=Math.min(lo,n);hi=Math.max(hi,n);}}if(Double.isFinite(num(b,"v")))maxv=Math.max(maxv,num(b,"v"));}
             if(!Double.isFinite(lo)||!Double.isFinite(hi)){text(c,"本時段無行情｜左右拖移",left,dp(32),GRAY,13);return;}double pad=Math.max(.01,(hi-lo)*.08);lo-=pad;hi+=pad;float h=getHeight()/2f;
             // Preserve the frozen chart; compare at identical absolute timestamps, with no time shifting.
             long originalStart=start,originalEnd=end;double originalLo=lo,originalHi=hi,originalMaxv=maxv;
@@ -665,7 +708,7 @@ public final class HistoryActivity extends Activity {
                 }
                 if(event.cut>=start&&event.cut<=end){float xx=x(event.cut);line(c,xx,top,xx,volEnd,GOLD,1.5f);text(c,dt(event.cut).format(HMS),Math.min(right-dp(48),Math.max(left,xx-dp(24))),top+dp(11),GOLD,10);}
                 if(cursor!=null&&cursor>=start&&cursor<=end)line(c,x(cursor),top,x(cursor),volEnd,WHITE,1);
-                if(selected!=null){for(JSONObject b:rows(a))if(time(b)<=time(selected))cumulative+=num(b,"v");text(c,dt(time(selected)).format(HM)+" C "+price(num(selected,"c"))+"  "+(cursor==null?"累計 "+lots(cumulative):"量 "+lots(num(selected,"v")))+"張",left,j*h+dp(29),WHITE,11);}
+                if(selected!=null){for(JSONObject b:rows(a))if(time(b)<=time(selected))cumulative+=num(b,"v");text(c,dt(time(selected)+(j==1?60:0)).format(HM)+(j==1?" 收 ":" C ")+price(num(selected,"c"))+"  "+(cursor==null?"累計 "+lots(cumulative):"量 "+lots(num(selected,"v")))+"張",left,j*h+dp(29),WHITE,11);}
                 if(j==1){
                     boolean visible=false;for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<end){visible=true;break;}
                     if(!visible){
@@ -678,7 +721,7 @@ public final class HistoryActivity extends Activity {
                             text(c,"後續行情待補",tx,top+dp(26),GRAY,11);
                         }
                     }
-                }else if(a.length()==0)text(c,"尚無資料",left+dp(25),top+(bottom-top)/2,GRAY,13);
+                }else if(selected==null){boolean visibleOriginal=false;for(JSONObject b:rows(a))if(time(b)>=start&&time(b)<=end){visibleOriginal=true;break;}if(!visibleOriginal)text(c,"本時段無原始K線（取樣凍結）",left+dp(8),top+(bottom-top)/2,GRAY,12);}
             }
             start=originalStart;end=originalEnd;
         }
