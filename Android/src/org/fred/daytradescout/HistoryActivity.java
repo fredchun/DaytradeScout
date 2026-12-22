@@ -40,6 +40,7 @@ public final class HistoryActivity extends Activity {
     private final ArrayList<Event> events=new ArrayList<>();
     private Event event;
     private boolean busy,loading,whole;
+    private int eventOffset=0; // Manual launch uses a placeholder, not an unrelated historical event.
     private Long cursor;
     private byte[] pendingCsv;
     private String pendingName;
@@ -186,19 +187,27 @@ public final class HistoryActivity extends Activity {
         LinearLayout header=new LinearLayout(this);TextView title=label("歷史驗證｜"+appVersion(),16);title.setTextColor(GOLD);header.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("確認統計",this::confirmedStats),.42f);add(header,button("巡邏紀錄",this::audit),.42f);add(header,button("返回",this::finish),.25f);root.addView(header);
         LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("模擬",this::demo),.8f);root.addView(top);
         selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(48)));
-        selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){if(!loading&&pos>=0&&pos<events.size())select(events.get(pos));}});
+        selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){int index=pos-eventOffset;if(!loading&&index>=0&&index<events.size())select(events.get(index));}});
         stockTitle=label("",18);stockTitle.setTextColor(GOLD);stockTitle.setVisibility(View.GONE);root.addView(stockTitle,new LinearLayout.LayoutParams(-1,-2));
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));info.setOnLongClickListener(v->{showDirectionResearch();return true;});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
         chart=new Chart();root.addView(chart,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout bottom=new LinearLayout(this);add(bottom,button("前日回放",this::replay),1);add(bottom,button("30分 / 全日",()->{whole=!whole;chart.resetViewport();chart.invalidate();}),1);add(bottom,button("清游標",()->{cursor=null;chart.invalidate();}),1);add(bottom,button("CSV 匯出",this::export),1);root.addView(bottom);
         status=label("本機資料庫｜量暫按股÷1000",12);status.setMinHeight(dp(37));status.setMaxLines(3);root.addView(status,new LinearLayout.LayoutParams(-1,-2));setContentView(root);
-        try{db=ScoutPatrol.openHistory(this);refresh(getIntent().getLongExtra("event_id",-1));
+        try{db=ScoutPatrol.openHistory(this);openRequested(getIntent(),state==null);
         }catch(Exception e){status.setText("資料庫失敗："+e.getMessage());}
         if(state==null)offerMtk(getIntent().getStringExtra("mtk_handoff_symbol"));
     }
     @Override protected void onNewIntent(Intent i){
         super.onNewIntent(i);setIntent(i);
-        if(db!=null)try{refresh(i.getLongExtra("event_id",-1));}catch(Exception e){message("讀取失敗："+e.getMessage());}
+        if(db!=null)try{openRequested(i,true);}catch(Exception e){message("讀取失敗："+e.getMessage());}
+    }
+    private void openRequested(Intent i,boolean autoQuery)throws Exception{
+        String manual=i.getStringExtra("manual_symbol");long id=i.getLongExtra("event_id",-1);
+        if(id>0||manual==null||manual.isEmpty()){refresh(id);return;}
+        // Explicit user request: fetch current chart; never promote a pending attack or reuse another stock.
+        String sym=normalized(manual);
+        refresh(-1,sym);
+        if(autoQuery)captureOrToday();else message("點取樣/今日重新查詢");
     }
     private void message(String s){status.setText(s);}
     private void loadStockNames(){
@@ -221,7 +230,8 @@ public final class HistoryActivity extends Activity {
         return localStockNames.getOrDefault(plain,"股名待核");
     }
     private String eventLabel(Event e){return e.symbol+" "+e.name+"｜"+e.kind+(e.relation.isEmpty()?"":" "+(e.relation.equals("CONFLICT")?"衝突":"震盪"))+"\n#"+e.id+" "+stamp(e.cut);}
-    private void refresh(long selected)throws Exception{
+    private void refresh(long selected)throws Exception{refresh(selected,null);}
+    private void refresh(long selected,String manual)throws Exception{
         loadStockNames();
         loading=true;events.clear();ArrayList<String> names=new ArrayList<>();int pos=0;
         try(Cursor c=db.rawQuery("SELECT id,kind,symbol,event_ts,payload FROM events ORDER BY event_ts DESC,id DESC",null)){
@@ -232,11 +242,17 @@ public final class HistoryActivity extends Activity {
         try(Cursor c=db.rawQuery("SELECT event_id,related_id,group_id,relation FROM turn_relations ORDER BY CASE relation WHEN 'CONFLICT' THEN 1 ELSE 0 END",null)){while(c.moveToNext()){for(long id:new long[]{c.getLong(0),c.getLong(1)}){Event e=byId.get(id);if(e!=null){e.group=c.getString(2);e.relation=c.getString(3);}}}}catch(Exception ignored){}
         events.sort((a,b)->{long ta=a.original.optJSONObject("metrics")==null?a.cut:a.original.optJSONObject("metrics").optLong("confirmed_ts",a.cut);long tb=b.original.optJSONObject("metrics")==null?b.cut:b.original.optJSONObject("metrics").optLong("confirmed_ts",b.cut);int c=Long.compare(tb,ta);if(c==0)c=a.symbol.compareTo(b.symbol);return c!=0?c:Long.compare(b.id,a.id);});
         names.clear();pos=0;for(int k=0;k<events.size();k++){Event e=events.get(k);if(e.id==selected)pos=k;names.add(eventLabel(e));}
+        eventOffset=manual==null?0:1;
+        if(manual!=null){names.add(0,"人工查圖｜"+manual+"（非警報）");pos=0;}
         if(names.isEmpty())names.add("尚無歷史紀錄");
         ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(13);t.setSingleLine(false);t.setMaxLines(2);return t;}
             @Override public View getDropDownView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getDropDownView(p,v,g);t.setSingleLine(false);t.setMaxLines(2);t.setTextSize(15);return t;}};
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);loading=false;
-        if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");stockTitle.setVisibility(View.GONE);chart.invalidate();}
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);selector.setEnabled(manual==null);loading=false;
+        if(manual!=null){
+            ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerEventId=-1;lowerBars=new JSONArray();lowerLabel="尚無資料";
+            event=null;cursor=null;symbol.setText(manual);stockTitle.setText(manual+"  "+stockName(manual,null));stockTitle.setVisibility(View.VISIBLE);
+            info.setText("人工查圖｜非警報｜不代表攻擊成立");chart.resetViewport();chart.invalidate();
+        }else if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");stockTitle.setVisibility(View.GONE);chart.invalidate();}
     }
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
@@ -409,7 +425,7 @@ public final class HistoryActivity extends Activity {
         info.setText(out);
     }
     private void run(Work task){
-        if(busy||db==null){message("已有查詢或資料庫未就緒");return;}busy=true;message("查詢 Yahoo…");
+        if(busy||db==null){message("已有查詢或資料庫未就緒");return;}busy=true;message("查詢行情中…");
         worker.submit(()->{try{Result a=task.run();runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;try{save(a);}catch(Exception e){message("保存失敗："+e.getMessage());}});}catch(Exception ex){runOnUiThread(()->{if(isDestroyed()||isFinishing())return;busy=false;message("待核："+ex.getMessage());});}});
     }
     private void save(Result a)throws Exception{
