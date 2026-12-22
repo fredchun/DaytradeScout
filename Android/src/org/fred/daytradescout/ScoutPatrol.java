@@ -16,7 +16,7 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void tracking(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection,long referencePriceTs,String triggerRoute,String source){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void tracking(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
@@ -418,7 +418,7 @@ final class ScoutPatrol implements AutoCloseable {
         if(id<=0){finishAttack(a,"DUPLICATE_ATTACK");return;}
         a.eventId=id;a.direction=dir;a.lastProgress=tr.ts;a.lastWait="ATTACK_CONFIRMED";
         final long observed=cut;
-        activeChanged();handler.post(()->{if(!closed&&session(now())&&ScoutRules.alertMinute(minute(observed))&&ScoutRules.alertMinute(minute(now()))&&attacks.get(a.symbol)==a&&ScoutRules.attackAlive(now(),a.entered,a.lastProgress,true))listener.turn(id,q.symbol,q.member.name,a.angle,observed,q.lots,true,observed,tr.price,dir,2);});
+        activeChanged();handler.post(()->{if(!closed&&session(now())&&ScoutRules.alertMinute(minute(observed))&&ScoutRules.alertMinute(minute(now()))&&attacks.get(a.symbol)==a&&ScoutRules.attackAlive(now(),a.entered,a.lastProgress,true))listener.turn(id,q.symbol,q.member.name,a.angle,observed,q.lots,true,observed,tr.price,dir,2,tr.ts,a.route,a.source);});
     }
     private static double close(JSONObject b){return b.optDouble("c",Double.NaN);}
     private static double vol(JSONObject b){return b.optDouble("v",Double.NaN);}

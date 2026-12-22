@@ -21,8 +21,12 @@ final class DfgObservation {
     static void setAutomatic(Context context,boolean enabled){context.getSharedPreferences(PREF,Context.MODE_PRIVATE).edit().putBoolean("automatic",enabled).apply();}
     static boolean valid(String symbol){return symbol!=null&&symbol.matches("[0-9]{4,6}(\\.(TW|TWO))?");}
     static boolean launch(Context context,String symbol,boolean automatic,long eventId,long confirmedSec){
+        return launch(context,symbol,automatic,eventId,confirmedSec,Double.NaN,0,0,"","");
+    }
+    static boolean launch(Context context,String symbol,boolean automatic,long eventId,long confirmedSec,double price,long priceTs,int direction,String triggerRoute,String source){
         if(!valid(symbol))return false;
         if(automatic){
+            if(!Double.isFinite(price)||price<=0||priceTs<=0||priceTs>confirmedSec||(direction!=1&&direction!=-1))return false;
             long current=SystemClock.elapsedRealtime();
             long age=System.currentTimeMillis()/1000- confirmedSec;
             if(!automatic(context)||eventId<=0||eventId==lastEvent||age<0||age>15||current-lastAutoAt<AUTO_COOLDOWN_MS)return false;
@@ -39,6 +43,16 @@ final class DfgObservation {
             intent.putExtra("stock_symbol",symbol);
             intent.putExtra("issued_ms",System.currentTimeMillis());
             intent.putExtra("scout_event_id",eventId);
+            // Snapshot evidence comes from the committed Scout event, not the downstream quote.
+            if(automatic){
+                intent.putExtra("scout_confirmed_sec",confirmedSec);
+                intent.putExtra("scout_reference_price",price);
+                intent.putExtra("scout_price_sec",priceTs);
+                intent.putExtra("scout_direction",direction);
+                intent.putExtra("scout_trigger_route",triggerRoute);
+                intent.putExtra("scout_source",source);
+                intent.putExtra("scout_reason","ATTACK_CONFIRMED");
+            }
             if(intent.resolveActivity(context.getPackageManager())==null){
                 if(!automatic)Toast.makeText(context,"請先更新大富貴 R9.3.7",Toast.LENGTH_LONG).show();
                 return false;
