@@ -240,7 +240,10 @@ final class ScoutPatrol implements AutoCloseable {
             Quote q=quote(new Member(code,code,symbol.endsWith(".TWO")?"TPEX":"TWSE"));
             if(!symbol.equals(q.symbol))throw new IOException("股票市場別不符："+q.symbol);
             HistoryActivity.Feed feed=reader.minuteFeed(q,source,now()+25);
-            feed.evidence.put("quote_ref",q.ref).put("quote_lots",q.lots);
+            // Freeze the actual quote used in this live capture; quote_ref is yesterday close, not the sample price.
+            feed.evidence.put("quote_ref",q.ref).put("quote_lots",q.lots)
+                .put("quote_price",q.price).put("quote_ts",q.observed)
+                .put("quote_received_ts",q.received).put("quote_time_precision",q.exactSeconds?"SECOND":"MINUTE");
             return feed;
         }
     }
