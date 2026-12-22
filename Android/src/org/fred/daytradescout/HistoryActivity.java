@@ -51,6 +51,8 @@ public final class HistoryActivity extends Activity {
     private Spinner selector;
     private Chart chart;
     private final ArrayList<Event> events=new ArrayList<>();
+    private final ArrayList<Event> visibleEvents=new ArrayList<>(); // Filter only the review selector; global statistics still use all events.
+    private String reviewScope="";
     private Event event;
     private boolean busy,loading,whole;
     private int eventOffset=0; // Manual launch uses a placeholder, not an unrelated historical event.
@@ -200,7 +202,7 @@ public final class HistoryActivity extends Activity {
         LinearLayout header=new LinearLayout(this);TextView title=label("歷史驗證｜"+appVersion(),16);title.setTextColor(GOLD);header.addView(title,new LinearLayout.LayoutParams(0,dp(36),1));add(header,button("確認統計",this::confirmedStats),.42f);add(header,button("巡邏紀錄",this::audit),.42f);add(header,button("返回",this::finish),.25f);root.addView(header);
         LinearLayout top=new LinearLayout(this);symbol=new EditText(this);symbol.setSingleLine(true);symbol.setHint("股票代號");symbol.setHintTextColor(0xffb9ad96);symbol.setTextColor(WHITE);symbol.setTextSize(15);symbol.setBackgroundColor(0xff242424);add(top,symbol,1);add(top,button("取樣/今日",this::captureOrToday),1);add(top,button("Yahoo 核實",this::verify),1.1f);add(top,button("模擬",this::demo),.8f);root.addView(top);
         selector=new Spinner(this);selector.setBackgroundColor(0xff3b2d1d);root.addView(selector,new LinearLayout.LayoutParams(-1,dp(48)));
-        selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){int index=pos-eventOffset;if(!loading&&index>=0&&index<events.size())select(events.get(index));}});
+        selector.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){public void onNothingSelected(android.widget.AdapterView<?> p){} public void onItemSelected(android.widget.AdapterView<?> p,View v,int pos,long id){int index=pos-eventOffset;if(!loading&&pos==selector.getSelectedItemPosition()&&index>=0&&index<visibleEvents.size())select(visibleEvents.get(index));}});
         stockTitle=label("",18);stockTitle.setTextColor(GOLD);stockTitle.setVisibility(View.GONE);root.addView(stockTitle,new LinearLayout.LayoutParams(-1,-2));
         info=label("尚無歷史｜輸入股票代號，收盤後按取樣/今日查詢真實1分K",13);info.setMinHeight(dp(56));info.setOnLongClickListener(v->{showDirectionResearch();return true;});root.addView(info,new LinearLayout.LayoutParams(-1,-2));
         chart=new Chart();root.addView(chart,new LinearLayout.LayoutParams(-1,0,1));
@@ -215,7 +217,15 @@ public final class HistoryActivity extends Activity {
         if(db!=null)try{openRequested(i,true);}catch(Exception e){message("讀取失敗："+e.getMessage());}
     }
     private void openRequested(Intent i,boolean autoQuery)throws Exception{
-        String manual=i.getStringExtra("manual_symbol");long id=i.getLongExtra("event_id",-1);
+        String manual=i.getStringExtra("manual_symbol"),requested=i.getStringExtra("review_symbol");long id=i.getLongExtra("event_id",-1);
+        reviewScope="";
+        if(requested!=null&&!requested.trim().isEmpty()){
+            String scope=requested.trim().toUpperCase(Locale.ROOT);
+            if(!scope.matches("[0-9]{4,6}(\\.TW|\\.TWO)?")){
+                reviewScope=scope;refresh(id);message("複盤代號格式待核");return;
+            }
+            reviewScope=scope;refresh(id);return;
+        }
         if(id>0||manual==null||manual.isEmpty()){refresh(id);return;}
         // Explicit user request: fetch current chart; never promote a pending attack or reuse another stock.
         String sym=normalized(manual);
@@ -243,35 +253,52 @@ public final class HistoryActivity extends Activity {
         return localStockNames.getOrDefault(plain,"股名待核");
     }
     private String eventLabel(Event e){return e.symbol+" "+e.name+"｜"+e.kind+(e.relation.isEmpty()?"":" "+(e.relation.equals("CONFLICT")?"衝突":"震盪"))+"\n#"+e.id+" "+stamp(e.cut);}
+    private static boolean reviewMatches(String scope,String stock){
+        if(scope==null||scope.isEmpty())return true;
+        if(stock==null||!scope.matches("[0-9]{4,6}(\\.TW|\\.TWO)?"))return false;
+        if(scope.contains("."))return scope.equals(stock);
+        return stock.equals(scope)||stock.equals(scope+".TW")||stock.equals(scope+".TWO");
+    }
+    private static int reviewPosition(List<Event> rows,long selected){
+        if(selected<=0)return rows.isEmpty()?-1:0;
+        for(int k=0;k<rows.size();k++)if(rows.get(k).id==selected)return k;
+        return -1; // An explicit ID is never replaced by the newest unrelated record.
+    }
+    private void showEmptyReview(String stock,String note){
+        ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerBusy=false;lowerLastAttemptMs=0;lowerEventId=-1;lowerBars=new JSONArray();lowerLabel="尚無資料";
+        event=null;cursor=null;symbol.setText(stock);stockTitle.setText(stock.isEmpty()?"":stock+"  "+stockName(stock,null));stockTitle.setVisibility(stock.isEmpty()?View.GONE:View.VISIBLE);
+        info.setText(note);chart.resetViewport();chart.invalidate();
+    }
     private void refresh(long selected)throws Exception{refresh(selected,null);}
     private void refresh(long selected,String manual)throws Exception{
         loadStockNames();
-        loading=true;events.clear();ArrayList<String> names=new ArrayList<>();int pos=0;
+        loading=true;events.clear();visibleEvents.clear();ArrayList<String> names=new ArrayList<>();int pos=0;
         try(Cursor c=db.rawQuery("SELECT id,kind,symbol,event_ts,payload FROM events ORDER BY event_ts DESC,id DESC",null)){
             while(c.moveToNext()){Event e=new Event();e.id=c.getLong(0);e.kind=c.getString(1);e.symbol=c.getString(2);e.cut=c.getLong(3);e.original=new JSONObject(c.getString(4));e.name=stockName(e.symbol,e.original);
-                if(e.id==selected)pos=events.size();events.add(e);names.add(eventLabel(e));}
+                events.add(e);}
         }
         Map<Long,Event> byId=new HashMap<>();for(Event e:events)byId.put(e.id,e);
         try(Cursor c=db.rawQuery("SELECT event_id,related_id,group_id,relation FROM turn_relations ORDER BY CASE relation WHEN 'CONFLICT' THEN 1 ELSE 0 END",null)){while(c.moveToNext()){for(long id:new long[]{c.getLong(0),c.getLong(1)}){Event e=byId.get(id);if(e!=null){e.group=c.getString(2);e.relation=c.getString(3);}}}}catch(Exception ignored){}
         events.sort((a,b)->{long ta=a.original.optJSONObject("metrics")==null?a.cut:a.original.optJSONObject("metrics").optLong("confirmed_ts",a.cut);long tb=b.original.optJSONObject("metrics")==null?b.cut:b.original.optJSONObject("metrics").optLong("confirmed_ts",b.cut);int c=Long.compare(tb,ta);if(c==0)c=a.symbol.compareTo(b.symbol);return c!=0?c:Long.compare(b.id,a.id);});
-        names.clear();pos=0;for(int k=0;k<events.size();k++){Event e=events.get(k);if(e.id==selected)pos=k;names.add(eventLabel(e));}
-        eventOffset=manual==null?0:1;
-        if(manual!=null){names.add(0,"人工查圖｜"+manual+"（非警報）");pos=0;}
-        if(names.isEmpty())names.add("尚無歷史紀錄");
+        for(Event e:events)if(reviewMatches(reviewScope,e.symbol))visibleEvents.add(e);
+        pos=reviewPosition(visibleEvents,selected);
+        boolean placeholder=manual!=null||pos<0;
+        String placeholderText=manual!=null?"人工查圖｜"+manual+"（非警報）":selected>0?"指定紀錄 #"+selected+" 待核":reviewScope.isEmpty()?"尚無歷史紀錄":reviewScope+"｜尚無複盤紀錄";
+        eventOffset=placeholder?1:0;
+        if(placeholder){names.add(placeholderText);pos=0;}
+        else for(Event e:visibleEvents)names.add(eventLabel(e));
         ArrayAdapter<String> a=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,names){@Override public View getView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getView(p,v,g);t.setTextColor(WHITE);t.setTextSize(13);t.setSingleLine(false);t.setMaxLines(2);return t;}
             @Override public View getDropDownView(int p,View v,android.view.ViewGroup g){TextView t=(TextView)super.getDropDownView(p,v,g);t.setSingleLine(false);t.setMaxLines(2);t.setTextSize(15);return t;}};
-        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);selector.setEnabled(manual==null);loading=false;
-        if(manual!=null){
-            ++lowerGeneration;if(lowerTask!=null)lowerTask.cancel(true);lowerBusy=false;lowerLastAttemptMs=0;lowerEventId=-1;lowerBars=new JSONArray();lowerLabel="尚無資料";
-            event=null;cursor=null;symbol.setText(manual);stockTitle.setText(manual+"  "+stockName(manual,null));stockTitle.setVisibility(View.VISIBLE);
-            info.setText("人工查圖｜非警報｜不代表攻擊成立");chart.resetViewport();chart.invalidate();
-        }else if(!events.isEmpty())select(events.get(pos));else{event=null;symbol.setText("");stockTitle.setVisibility(View.GONE);chart.invalidate();}
+        a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);selector.setAdapter(a);selector.setSelection(pos);selector.setEnabled(!placeholder);loading=false;
+        if(manual!=null)showEmptyReview(manual,"人工查圖｜非警報｜不代表攻擊成立");
+        else if(placeholder)showEmptyReview(reviewScope,selected>0?"指定事件不存在或股票不符｜不替換其他紀錄":reviewScope.isEmpty()?"尚無歷史｜輸入股票代號查詢": "此股尚無複盤紀錄｜點取樣/今日查詢");
+        else select(visibleEvents.get(pos));
     }
     private void select(Event e){
         try(Cursor c=db.rawQuery("SELECT source,payload FROM checks WHERE event_id=? ORDER BY id DESC LIMIT 1",new String[]{Long.toString(e.id)})){
             e.external=null;e.source="";if(c.moveToFirst()){e.source=c.getString(0);e.external=new JSONObject(c.getString(1));}
             event=e;stockTitle.setText(e.symbol+"  "+e.name);stockTitle.setVisibility(View.VISIBLE);symbol.setText(e.kind.equals("DEMO")?"":e.symbol);cursor=null;chart.resetViewport();updateInfo();chart.invalidate();loadLower(e,false);
-        }catch(Exception ex){message("讀取失敗："+ex.getMessage());}
+        }catch(Exception ex){showEmptyReview(e.symbol,"指定紀錄讀取失敗｜不替換其他股票");message("讀取失敗："+ex.getMessage());}
     }
     // One minute candle is live after it has closed, not an unfinished price guess.
     private static long expectedLowerEnd(Event e,long ts){
@@ -494,9 +521,10 @@ public final class HistoryActivity extends Activity {
             if(a.external!=null){ContentValues v=new ContentValues();v.put("event_id",id);v.put("created_ts",now());v.put("source",a.source);v.put("payload",a.external.toString());db.insertOrThrow("checks",null,v);}
             db.setTransactionSuccessful();
         }finally{db.endTransaction();}
+        if(a.original!=null&&!reviewScope.isEmpty())reviewScope="DEMO".equals(a.kind)?"":a.symbol;
         refresh(a.original==null&&event!=null?event.id:id);message(a.message);
     }
-    private String input(){try{return normalized(symbol.getText().toString());}catch(Exception e){message(e.getMessage());return null;}}
+    private String input(){try{String raw=symbol.getText().toString().trim();if(!reviewScope.isEmpty()&&reviewScope.equals(raw)&&raw.matches("[0-9]{4,6}"))throw new IllegalArgumentException("市場別待核，請補上市.TW／上櫃.TWO");return normalized(raw);}catch(Exception e){message(e.getMessage());return null;}}
     private void captureOrToday(){
         ZonedDateTime z=dt(now());int minute=z.getHour()*60+z.getMinute();
         if(z.getDayOfWeek().getValue()<=5&&minute>=540&&minute<810)capture();else todayReplay();
