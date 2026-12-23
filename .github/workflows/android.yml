@@ -159,16 +159,16 @@ jobs:
           mkdir -p dist
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/zipalign" -f -p 4 "${apks[0]}" "$RUNNER_TEMP/scout-aligned.apk"
-          apk=dist/DayTradeScout-R1.0-arm64.apk
-          if [ "$mode" = test ]; then apk=dist/DayTradeScout-R1.0-test-arm64.apk; fi
+          version="$(sed -nE 's/^project\(DayTradeScout VERSION ([0-9.]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
+          test -n "$version"
+          apk="dist/DayTradeScout-R${version}-arm64.apk"
+          if [ "$mode" = test ]; then apk="dist/DayTradeScout-R${version}-test-arm64.apk"; fi
           export SCOUT_APK="$apk"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$RUNNER_TEMP/scout-aligned.apk"
           "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/scout-signature.txt"
           grep -Fx "Signer #1 certificate SHA-256 digest: $pin" "$RUNNER_TEMP/scout-signature.txt"
           printf '%s\n' "$pin" > dist/signing-cert.sha256
           badging="$("$tools/aapt" dump badging "$apk")"
-          version="$(sed -nE 's/^project\(DayTradeScout VERSION ([0-9.]+) LANGUAGES CXX\)$/\1/p' CMakeLists.txt)"
-          test -n "$version"
           echo "$badging" | grep "package: name='org.fred.daytradescout'" | grep -F "versionName='$version'"
           export SCOUT_VERSION="R$version"
           echo "SCOUT_VERSION=$SCOUT_VERSION" >> "$GITHUB_ENV"
@@ -201,8 +201,9 @@ jobs:
           info = {"version":os.environ["SCOUT_VERSION"], "signing_mode":os.environ["SCOUT_SIGNING_MODE"], "commit":os.environ["GITHUB_SHA"], "apk":apk.name, "sha256":hashlib.sha256(apk.read_bytes()).hexdigest(), "certificate_sha256":pathlib.Path("dist/signing-cert.sha256").read_text().strip()}
           pathlib.Path("dist/build-info.json").write_text(json.dumps(info,indent=2))
           PY
-          git archive --format=zip --output=dist/DayTradeScout-R1.0-source.zip HEAD
-          (cd dist && sha256sum DayTradeScout-R1.0-source.zip > DayTradeScout-R1.0-source.sha256)
+          source="DayTradeScout-$SCOUT_VERSION-source.zip"
+          git archive --format=zip --output="dist/$source" HEAD
+          (cd dist && sha256sum "$source" > "DayTradeScout-$SCOUT_VERSION-source.sha256")
       - uses: actions/upload-artifact@v4
         with:
           name: DayTradeScout-${{ env.SCOUT_VERSION }}-${{ env.SCOUT_SIGNING_MODE }}-arm64
@@ -226,6 +227,14 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --title "$title" --notes "$notes"
+            if [ "$SCOUT_SIGNING_MODE" = permanent ]; then
+              gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fx "DayTradeScout-$SCOUT_VERSION-arm64.apk"
+              for legacy in DayTradeScout-R1.0-arm64.apk DayTradeScout-R1.0-arm64.apk.idsig DayTradeScout-R1.0-source.zip DayTradeScout-R1.0-source.sha256; do
+                if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$legacy"; then
+                  gh release delete-asset "$tag" "$legacy" --repo "$GITHUB_REPOSITORY" --yes
+                fi
+              done
+            fi
           else
             gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --prerelease
           fi
