@@ -29,8 +29,8 @@ final class ScoutPatrol implements AutoCloseable {
     static final String SOURCE_PREF="scout_feed",SOURCE_KEY="trade_volume_source";
     static String selectedSource(Context c){return "Yahoo".equals(c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(SOURCE_KEY,"PChome"))?"Yahoo":"PChome";}
     static void setSelectedSource(Context c,String source){c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(SOURCE_KEY,"Yahoo".equals(source)?"Yahoo":"PChome").apply();}
-    static final String RADAR_GROUP="雷達龍頭", BUY_GROUP="外資買超50", SELL_GROUP="外資賣超50", GROUP_KEY="watchlist_group";
-    static String normalizeGroup(String group){return BUY_GROUP.equals(group)?BUY_GROUP:SELL_GROUP.equals(group)?SELL_GROUP:RADAR_GROUP;}
+    static final String RADAR_GROUP="雷達龍頭", BUY_GROUP="外資買超50", SELL_GROUP="外資賣超50", LONG_GROUP="多方攻擊股", SHORT_GROUP="空方攻擊股", GROUP_KEY="watchlist_group";
+    static String normalizeGroup(String group){return BUY_GROUP.equals(group)?BUY_GROUP:SELL_GROUP.equals(group)?SELL_GROUP:LONG_GROUP.equals(group)?LONG_GROUP:SHORT_GROUP.equals(group)?SHORT_GROUP:RADAR_GROUP;}
     static String selectedGroup(Context c){return normalizeGroup(c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(GROUP_KEY,RADAR_GROUP));}
     static void setSelectedGroup(Context c,String group){c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(GROUP_KEY,normalizeGroup(group)).apply();}
     static final String FILTER_KEY="scan_filter_json";
@@ -160,15 +160,41 @@ final class ScoutPatrol implements AutoCloseable {
             throw new IOException("找不到 "+DB);
         }
         ArrayList<Member> out=new ArrayList<>();HashSet<String> seen=new HashSet<>();Map<String,String> radar=radarSectors();
+        final boolean attack=LONG_GROUP.equals(watchGroup)||SHORT_GROUP.equals(watchGroup);
+        final String side=LONG_GROUP.equals(watchGroup)?"long":"short";
+        JSONArray evidence=null;
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(DB,null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS);
-            Cursor c=db.rawQuery("SELECT s.code,s.name,s.market,s.industry FROM watchlists w JOIN watchlist_items i ON w.id=i.group_id JOIN stocks s ON s.code=i.code WHERE w.name=? ORDER BY s.code",new String[]{watchGroup})){
+            Cursor c=db.rawQuery("SELECT s.code,s.name,s.market,s.industry,i.position,w.id,(SELECT value FROM meta WHERE key='capitalrada_attack_snapshot_r0889') FROM watchlists w JOIN watchlist_items i ON w.id=i.group_id JOIN stocks s ON s.code=i.code WHERE w.name=? ORDER BY i.position,s.code",new String[]{watchGroup})){
             while(c.moveToNext()){
                 String code=c.getString(0),name=c.getString(1),market=c.getString(2);
                 if(code==null||!code.matches("[1-9][0-9]{3}")||name==null||name.trim().isEmpty()||!seen.add(code))throw new IOException(watchGroup+" SQL欄位不符");
-                Member member=new Member(code,name,market==null?"":market);member.sector=radar.getOrDefault(code,industryName(c.getString(3)));sectorByCode.put(code,member.sector);out.add(member);
+                Member member=new Member(code,name,market==null?"":market);member.sector=radar.getOrDefault(code,industryName(c.getString(3)));
+                // New attack groups are read-only, date/rank/identity checked against
+                // the same committed SQLite snapshot. No separate candidate database.
+                if(attack){
+                    if(evidence==null){
+                        if(c.isNull(6))throw new IOException(watchGroup+" 未取得資金雷達同步證據");
+                        JSONObject snapshot=new JSONObject(c.getString(6));
+                        if(!"capitalrada.attack.snapshot.v1".equals(snapshot.optString("schema")))throw new IOException("多空資料版本不符");
+                        LocalDate asof=LocalDate.parse(snapshot.getString("asof")),today=dt(now()).toLocalDate();
+                        if(asof.isAfter(today)||asof.isBefore(today.minusDays(7)))throw new IOException("多空名單過期，請更新資金雷達");
+                        if(snapshot.getJSONObject("groupIds").getInt(side)!=c.getInt(5))throw new IOException("多空群組身份不符");
+                        evidence=snapshot.getJSONArray(side);
+                        if(evidence.length()>200)throw new IOException("多空名單超過200檔");
+                    }
+                    final int index=out.size();
+                    if(index>=evidence.length())throw new IOException("多空名單與同步證據不符");
+                    JSONObject item=evidence.getJSONObject(index);
+                    if(!code.equals(item.getString("code"))||market==null||!market.equalsIgnoreCase(item.getString("market"))||c.getInt(4)!=index+1||item.getInt("rank")!=index+1)throw new IOException("多空名單排序或身份不符");
+                    final String type=item.getString("type");
+                    if(LONG_GROUP.equals(watchGroup)?!("空轉多".equals(type)||"買盤加速".equals(type)):!("多轉空".equals(type)||"賣壓加速".equals(type)))throw new IOException("多空名單方向不符");
+                    member.sector=item.optString("primarySector",member.sector);
+                }
+                sectorByCode.put(code,member.sector);out.add(member);
                 if(out.size()>200)throw new IOException(watchGroup+" 超過200檔，停止巡邏");
             }
         }
+        if(attack&&evidence!=null&&out.size()!=evidence.length())throw new IOException("多空名單筆數不符");
         return out;
     }
     // Port of the R9.3.3 visible HTML quote parser, no remote script execution.

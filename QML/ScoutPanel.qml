@@ -212,8 +212,8 @@ Window {
                 id:mainPanel;visible:!win.settings;width:parent.width;height:Math.max(0,layout.height-48);spacing:7
                 Column{id:market;width:parent.width;spacing:3
                     Row{width:parent.width;height:34;spacing:4
-                        Repeater{model:[{name:"雷達龍頭",label:"① 龍頭"},{name:"外資買超50",label:"② 外資買"},{name:"外資賣超50",label:"③ 外資賣"}]
-                            GoldButton{required property var modelData;width:(market.width-8)/3;height:34;label:modelData.label;color:win.watchGroup===modelData.name?"#542c32":"#24201b";border.color:win.watchGroup===modelData.name?win.gold:"#78603e";border.width:win.watchGroup===modelData.name?2:1;onTapped:win.changeWatchGroup(modelData.name)}
+                        Repeater{model:[{name:"雷達龍頭",label:"①龍頭"},{name:"外資買超50",label:"②外資買"},{name:"外資賣超50",label:"③外資賣"},{name:"多方攻擊股",label:"④作多"},{name:"空方攻擊股",label:"⑤作空"}]
+                            GoldButton{required property var modelData;width:(market.width-16)/5;height:34;label:modelData.label;color:win.watchGroup===modelData.name?"#542c32":"#24201b";border.color:win.watchGroup===modelData.name?win.gold:"#78603e";border.width:win.watchGroup===modelData.name?2:1;onTapped:win.changeWatchGroup(modelData.name)}
                         }
                     }
                     Repeater{model:(win.snapshot.market||"加權待核\n櫃買待核").split("\n")

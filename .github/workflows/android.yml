@@ -1,7 +1,7 @@
 name: DayTradeScout Qt and Android
 on:
   push:
-    branches: [main]
+    branches: [scout-r743-dual-attack-sync]
   workflow_dispatch:
 permissions:
   contents: read
@@ -220,7 +220,7 @@ jobs:
             title="DayTradeScout 當沖偵察機 $SCOUT_VERSION 臨時簽章測試版"
             notes="Temporary per-build signing. Future APK updates may require uninstall and erase app-private data. Diagnostic build only; live feed and shared SQL not yet verified."
           else
-            tag=android-r1-0
+            tag=android-r7-4-3-dual-attack
             title="DayTradeScout 當沖偵察機 $SCOUT_VERSION"
             notes="Permanent signing. Core diagnostic build; live feed and Android shared database pending device validation."
           fi
