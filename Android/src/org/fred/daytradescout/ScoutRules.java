@@ -17,7 +17,7 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7.4-dual-pivot";
-    static final String SCHEDULER_REVISION="R7.4-dual-pivot";
+    static final String SCHEDULER_REVISION="R7.4.1-scan-filter";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
@@ -85,6 +85,31 @@ final class ScoutRules {
     static double volumeRate(long before,long after,long t0,long t1){return before>=0&&after>before&&t1>t0?(double)(after-before)/(t1-t0):Double.NaN;}
 
     static int minimum(int minute){return minute<540||minute>=810?-1:minute<545?1000:3000;}
+    // User-configurable initial quote filter (not a transaction direction vote).
+    // A fixed volume of zero selects the existing time-of-day threshold.
+    static final class ScanFilter {
+        final boolean absolute; final double minPct,maxPct,minPrice; final int minLots;
+        ScanFilter(boolean absolute,double minPct,double maxPct,int minLots,double minPrice){
+            if(!Double.isFinite(minPct)||!Double.isFinite(maxPct)||!Double.isFinite(minPrice)||minPct>maxPct
+                ||minPct< (absolute?0:-100)||maxPct>1000||minLots<0||minPrice<0)throw new IllegalArgumentException("invalid scan filter");
+            this.absolute=absolute;this.minPct=minPct;this.maxPct=maxPct;this.minLots=minLots;this.minPrice=minPrice;
+        }
+        static ScanFilter defaults(){return new ScanFilter(true,0,100,0,0);}
+        int threshold(int minute){int auto=minimum(minute);return auto<0?auto:minLots==0?auto:minLots;}
+        boolean same(ScanFilter f){return f!=null&&absolute==f.absolute&&minPct==f.minPct&&maxPct==f.maxPct&&minLots==f.minLots&&minPrice==f.minPrice;}
+        static double changePct(double price,double ref){return Double.isFinite(price)&&Double.isFinite(ref)&&price>0&&ref>0?(price-ref)/ref*100:Double.NaN;}
+        String reject(double price,double ref,long lots,int minute){
+            double change=changePct(price,ref);int threshold=threshold(minute);
+            if(!Double.isFinite(change)||lots<0)return "FILTER_QUOTE_INVALID";
+            if(threshold<0)return "OFF_SESSION";
+            if(price+1e-8<minPrice)return "FILTER_PRICE";
+            if(lots<threshold)return "FILTER_VOLUME";
+            double value=absolute?Math.abs(change):change;
+            if(value+1e-8<minPct||value-1e-8>maxPct)return "FILTER_CHANGE";
+            return "";
+        }
+    }
+
     // Analysis context and alert freshness are deliberately separate.
     // A completed 5m bar is normal for the next five minutes; allow 120s delivery grace.
     static boolean contextFresh(long cut,long closed,int period){
