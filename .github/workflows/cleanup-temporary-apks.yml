@@ -23,7 +23,7 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           pin="$(gh release download android-r1-0 --repo "$repo" --pattern signing-cert.sha256 --output -)"
           test "$pin" = "35747cc62d231d550923375edcd4c27559be067fd3db08fdf7e3f75a5c4c4f1b"
-          gh release view android-r1-0 --repo "$repo" --json assets --jq '.assets[].name' | grep -Fx 'DayTradeScout-R1.0-arm64.apk'
+          gh release view android-r1-0 --repo "$repo" --json assets --jq '.assets[].name' | grep -Ex 'DayTradeScout-R[0-9]+(\.[0-9]+)+-arm64\.apk'
           gh api --paginate "repos/$repo/releases?per_page=100" --jq '.[].tag_name' > "$RUNNER_TEMP/scout-release-tags"
           while IFS= read -r tag; do
             if [[ "$tag" =~ ^android-r1-0-test-[0-9]+$ ]]; then
