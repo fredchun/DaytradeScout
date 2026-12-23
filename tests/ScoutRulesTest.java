@@ -92,10 +92,11 @@ public class ScoutRulesTest {
   c(ScoutRules.oppositeAdjacent(100,160,-68,50));c(!ScoutRules.oppositeAdjacent(100,100,-68,50));c(!ScoutRules.oppositeAdjacent(100,220,-68,50));
   // Scan filters: correct units, both directions, inclusive bounds and time-of-day override.
   ScoutRules.ScanFilter defaults=ScoutRules.ScanFilter.defaults();
-  c(defaults.threshold(540)==1000&&defaults.threshold(545)==3000&&defaults.threshold(810)==-1);
-  c(defaults.reject(20,20,999,540).equals("FILTER_VOLUME"));
-  c(defaults.reject(20,20,1000,540).isEmpty());
-  c(defaults.reject(20,20,1000,545).equals("FILTER_VOLUME"));
+  c(defaults.threshold(540)==5000&&defaults.threshold(545)==5000&&defaults.threshold(810)==-1);
+  c(defaults.same(new ScoutRules.ScanFilter(false,-10,10,5000,100,600,4)));
+  c(defaults.reject(100,100,4999,540,4).equals("FILTER_VOLUME"));
+  c(defaults.reject(100,100,5000,540,4).isEmpty());
+  c(defaults.reject(100,100,4999,545,4).equals("FILTER_VOLUME"));
   ScoutRules.ScanFilter both=new ScoutRules.ScanFilter(true,2,8,2000,20);
   c(both.reject(102,100,2000,550).isEmpty());
   c(both.reject(98,100,2000,550).isEmpty());
@@ -112,6 +113,18 @@ public class ScoutRulesTest {
   c(!signed.same(both)&&signed.same(new ScoutRules.ScanFilter(false,-8,-2,1000,0)));
   boolean invalid=false;try{new ScoutRules.ScanFilter(true,-2,8,2000,20);}catch(IllegalArgumentException expected){invalid=true;}c(invalid);
   invalid=false;try{new ScoutRules.ScanFilter(false,5,-5,2000,20);}catch(IllegalArgumentException expected){invalid=true;}c(invalid);
+  ScoutRules.ScanFilter pool=ScoutRules.ScanFilter.daFuGuiPool();
+  c(pool.reject(100,100,5000,550,4).isEmpty());
+  c(pool.reject(600,600,5000,550,4).isEmpty());
+  c(pool.reject(601,600,5000,550,4).equals("FILTER_PRICE"));
+  c(pool.reject(100,100,5000,550,3.99).equals("FILTER_AMPLITUDE"));
+  c(pool.reject(100,100,5000,550,Double.NaN).equals("FILTER_AMPLITUDE_UNKNOWN"));
+  ScoutRules.ScanFilter radar=ScoutRules.ScanFilter.daFuGuiRadar();
+  c(radar.threshold(540)==1000&&radar.threshold(545)==3000);
+  c(radar.reject(102,100,3000,550,1.5).isEmpty());
+  c(radar.reject(102,100,3000,550,1).equals("FILTER_AMPLITUDE"));
+  c(ScoutRules.ScanFilter.amplitudePct(102,100,105,100)==5);
+  c(Double.isNaN(ScoutRules.ScanFilter.amplitudePct(106,100,105,100)));
   System.out.println("Scout R7.4 scan filter and evidence audit tests passed");
  }
 }
