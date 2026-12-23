@@ -36,14 +36,14 @@ final class ScoutPatrol implements AutoCloseable {
     static final String FILTER_KEY="scan_filter_json";
     static ScoutRules.ScanFilter parseFilter(String raw)throws JSONException{
         JSONObject o=new JSONObject(raw);double lots=o.getDouble("minLots");
-        if(!Double.isFinite(lots)||lots<0||lots>Integer.MAX_VALUE||lots!=Math.rint(lots))throw new IllegalArgumentException("invalid minimum lots");
-        return new ScoutRules.ScanFilter(o.getBoolean("absolute"),o.getDouble("minPct"),o.getDouble("maxPct"),(int)lots,o.getDouble("minPrice"));
+        if(!Double.isFinite(lots)||lots<0||lots>500000||lots!=Math.rint(lots))throw new IllegalArgumentException("invalid minimum lots");
+        return new ScoutRules.ScanFilter(o.getBoolean("absolute"),o.getDouble("minPct"),o.getDouble("maxPct"),(int)lots,o.getDouble("minPrice"),o.optDouble("maxPrice",0),o.optDouble("minAmplitude",0));
     }
     static ScoutRules.ScanFilter selectedFilter(Context c){
         try{String raw=c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(FILTER_KEY,"");return raw.isEmpty()?ScoutRules.ScanFilter.defaults():parseFilter(raw);}catch(Exception ignored){return ScoutRules.ScanFilter.defaults();}
     }
     static JSONObject filterJson(ScoutRules.ScanFilter f)throws JSONException{
-        return new JSONObject().put("absolute",f.absolute).put("minPct",f.minPct).put("maxPct",f.maxPct).put("minLots",f.minLots).put("minPrice",f.minPrice);
+        return new JSONObject().put("absolute",f.absolute).put("minPct",f.minPct).put("maxPct",f.maxPct).put("minLots",f.minLots).put("minPrice",f.minPrice).put("maxPrice",f.maxPrice).put("minAmplitude",f.minAmplitude);
     }
     static String selectedFilterJson(Context c){try{return filterJson(selectedFilter(c)).toString();}catch(JSONException e){return "{}";}}
     static boolean saveFilter(Context c,String raw){
@@ -52,12 +52,12 @@ final class ScoutPatrol implements AutoCloseable {
             return c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(FILTER_KEY,filterJson(next).toString()).commit();
         }catch(Exception invalid){return false;}
     }
-    private String reject(Quote q,long cut){return scanFilter.reject(q.price,q.ref,q.lots,minute(cut));}
+    private String reject(Quote q,long cut){return scanFilter.reject(q.price,q.ref,q.lots,minute(cut),ScoutRules.ScanFilter.amplitudePct(q.price,q.ref,q.high,q.low));}
     private boolean filterCurrent(){return scanFilter.same(selectedFilter(context));}
     private JSONObject filterEvidence(Quote q,long cut)throws JSONException{
         JSONObject r=filterJson(scanFilter).put("effective_min_lots",scanFilter.threshold(minute(cut))).put("checked_ts",cut)
             .put("quote_ts",q.observed).put("lots",q.lots);
-        finite(r,"price",q.price);finite(r,"previous_close",q.ref);finite(r,"change_pct",ScoutRules.ScanFilter.changePct(q.price,q.ref));
+        finite(r,"price",q.price);finite(r,"previous_close",q.ref);finite(r,"change_pct",ScoutRules.ScanFilter.changePct(q.price,q.ref));finite(r,"day_high",q.high);finite(r,"day_low",q.low);finite(r,"amplitude_pct",ScoutRules.ScanFilter.amplitudePct(q.price,q.ref,q.high,q.low));
         return r;
     }
     private String scopedKey(String key){return RADAR_GROUP.equals(watchGroup)?key:watchGroup+":"+key;}
@@ -81,7 +81,7 @@ final class ScoutPatrol implements AutoCloseable {
     private static boolean session(long t){return dt(t).getDayOfWeek().getValue()<=5&&ScoutRules.minimum(minute(t))>0;}
     private static class Member{String code,name,market,sector="未分類";Member(String c,String n,String m){code=c;name=n;market=m;}}
     private static class BookSide{final long total;final JSONArray levels;BookSide(long t,JSONArray l){total=t;levels=l;}}
-    private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref;Long bid,ask;BookSide bids,asks;boolean exactSeconds;String error="";}
+    private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref,high=Double.NaN,low=Double.NaN;Long bid,ask;BookSide bids,asks;boolean exactSeconds;String error="";}
     private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed,stockReady,turnSaved;long confirmed,cut,turnTime;JSONObject original,metrics,turnMetrics,turnOriginal;JSONArray turns=new JSONArray();}
     ScoutPatrol(Context c,Listener l){context=c.getApplicationContext();listener=l;watchGroup=selectedGroup(context);scanFilter=selectedFilter(context);}
     boolean drained(){return controller.isTerminated()&&pool.isTerminated()&&domPool.isTerminated();}
@@ -204,7 +204,11 @@ final class ScoutPatrol implements AutoCloseable {
         if(observed>received||received-observed>120)throw new IOException("報價時間差 "+(received-observed)+"秒");
         Quote q=new Quote();q.member=m;q.symbol=sym;q.url=url;q.price=price;q.ref=ref;q.lots=lots;q.observed=observed;q.received=received;q.exactSeconds=time.group(6)!=null;q.bids=side(a,true,ref);q.asks=side(a,false,ref);
         if(q.bids!=null&&q.asks!=null&&best(q.bids)>best(q.asks)){q.bids=null;q.asks=null;}
-        q.bid=q.bids==null?null:q.bids.total;q.ask=q.asks==null?null:q.asks.total;return q;
+        q.bid=q.bids==null?null:q.bids.total;q.ask=q.asks==null?null:q.asks.total;
+        Double hi=field(a,"最高",false),lo=field(a,"最低",false);
+        if(hi==null)hi=field(a,"最高價",false);if(lo==null)lo=field(a,"最低價",false);
+        if(hi!=null&&lo!=null&&Double.isFinite(ScoutRules.ScanFilter.amplitudePct(price,ref,hi,lo))){q.high=hi;q.low=lo;}
+        return q;
     }
     private static byte[] readBounded(HttpURLConnection cn,long startedMs)throws IOException{
         ByteArrayOutputStream out=new ByteArrayOutputStream();try(InputStream in=cn.getInputStream()){byte[] buf=new byte[8192];int n;
@@ -410,7 +414,7 @@ final class ScoutPatrol implements AutoCloseable {
             a.lastWait=exclusion;
             JSONObject rejected=new JSONObject().put("stage","SCAN_FILTER").put("reason",exclusion).put("filter",filterEvidence(q,now()));
             a.samples.put(rejected);persistAttack(a,"ATTACK_SAMPLE",rejected);
-            if(!"FILTER_QUOTE_INVALID".equals(exclusion))finishAttack(a,exclusion);
+            if(!"FILTER_QUOTE_INVALID".equals(exclusion)&&!"FILTER_AMPLITUDE_UNKNOWN".equals(exclusion))finishAttack(a,exclusion);
             return;
         }
 
@@ -813,7 +817,7 @@ final class ScoutPatrol implements AutoCloseable {
             Future<Quote> f=quotes.get(i);Member member=members.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason","QUOTE_TIMEOUT"));continue;}
             requireRound(lease);Quote q=f.get();if(!q.error.isEmpty()||!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason",q.error.isEmpty()?"QUOTE_STALE":q.error));continue;}
             long filterCut=now();String exclusion=reject(q,filterCut);
-            if("FILTER_QUOTE_INVALID".equals(exclusion)){unknown++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));continue;}
+            if("FILTER_QUOTE_INVALID".equals(exclusion)||"FILTER_AMPLITUDE_UNKNOWN".equals(exclusion)){unknown++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));continue;}
             valid++;
             if(!exclusion.isEmpty()){rejectedCount++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("lots",q.lots).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));continue;}
             qualified++;
