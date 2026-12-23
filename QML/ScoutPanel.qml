@@ -10,6 +10,26 @@ Window {
     property real splitRatio: Math.max(0.2,Math.min(0.8,uiSettings.splitRatio))
     property string rawState:""
     property bool settings:false
+    property bool filterAbsolute:true
+    property string filterMessage:""
+    function loadFilters(){
+        var f={absolute:true,minPct:0,maxPct:100,minLots:0,minPrice:0}
+        if(Qt.platform.os==="android"){try{var saved=JSON.parse(overlayBridge.scanFilterJson());for(var k in f)if(saved[k]!==undefined)f[k]=saved[k]}catch(e){}}
+        filterAbsolute=f.absolute;filterMinPct.text=String(f.minPct);filterMaxPct.text=String(f.maxPct);filterMinLots.text=String(f.minLots);filterMinPrice.text=String(f.minPrice);filterMessage=""
+    }
+    function applyFilters(){
+        var values=[filterMinPct.text,filterMaxPct.text,filterMinLots.text,filterMinPrice.text]
+        for(var i=0;i<values.length;i++){if(values[i].trim()===""||!isFinite(Number(values[i]))){filterMessage="請輸入有效數值";return}}
+        var lo=Number(values[0]),hi=Number(values[1]),lots=Number(values[2]),price=Number(values[3])
+        if(lo>hi||lo<(filterAbsolute?0:-100)||hi>1000||lots<0||lots>2147483647||lots!==Math.floor(lots)||price<0){filterMessage="請檢查幅度區間、張數與股價";return}
+        var cfg={absolute:filterAbsolute,minPct:lo,maxPct:hi,minLots:lots,minPrice:price}
+        if(!overlayBridge.setScanFilterJson(JSON.stringify(cfg))){filterMessage="設定儲存失敗";return}
+        selectedCode="";selectedSymbol="";selectedId=-1;checkedId=-1;selectedAttack=false
+        // Old live cards cannot be used after new settings: wait for the service's fresh snapshot.
+        snapshot=({watchGroup:watchGroup,groupCount:snapshot.groupCount,source:snapshot.source,running:snapshot.running,status:"套用過濾｜等待重新巡邏"})
+        settings=false
+    }
+
     readonly property string watchGroup:snapshot.watchGroup||"雷達龍頭"
     function changeWatchGroup(group){if(group===watchGroup)return;selectedCode="";selectedSymbol="";selectedId=-1;checkedId=-1;selectedAttack=false;overlayBridge.setWatchGroup(group)}
     property string selectedCode:""
@@ -37,7 +57,7 @@ Window {
         for(var j=0;j<confirmed.length;j++){var c=Object.assign({},confirmed[j]);if(c.live){active[c.code]=true;if(attack){c.confirmed=true;chosen[c.code]=c}}}
         if(!attack){
             for(var k=0;k<tracking.length;k++){var t=Object.assign({},tracking[k]);if(!active[t.code]){t.tracking=true;t.confirmed=false;chosen[t.code]=t}}
-            for(var n=0;n<confirmed.length;n++){var h=Object.assign({},confirmed[n]);if(!active[h.code]&&(!chosen[h.code]||!chosen[h.code].confirmed)){h.confirmed=true;chosen[h.code]=h}}
+            for(var n=0;n<confirmed.length;n++){var h=Object.assign({},confirmed[n]);if(!active[h.code]&&chosen[h.code]&&!chosen[h.code].confirmed){h.confirmed=true;chosen[h.code]=h}}
         }
         Object.keys(chosen).forEach(function(code){add(chosen[code])})
         Object.keys(groups).sort().forEach(function(board){
@@ -71,17 +91,32 @@ Window {
                                 Text{width:86;text:(modelData.count||0)+"次"+(modelData.confirmed?"／"+(modelData.confirmedCount||1)+"確認":"");color:win.gold;font.pixelSize:13;horizontalAlignment:Text.AlignRight}
                             }
                             Row{width:parent.width
-                                Text{width:parent.width-72;text:modelData.confirmed?((modelData.live?"":"歷史 ")+(modelData.direction===1?"偏多 ↑":modelData.direction===-1?"偏空 ↓":"方向待核")+" "+(modelData.price!=null?Number(modelData.price).toFixed(2):"待核")):(modelData.tracking?(modelData.status||"追蹤"):((modelData.price!=null?Number(modelData.price).toFixed(2):"待核")+" "+(modelData.status||"")));color:modelData.confirmed?(modelData.live?(modelData.direction===1?"#ef6558":"#42b77b"):"#aa9b84"):win.tone(modelData);font.pixelSize:14;elide:Text.ElideRight}
+                                Text{width:parent.width-72;text:modelData.confirmed?((modelData.live?"":"歷史 ")+(modelData.direction===1?"偏多 ↑":modelData.direction===-1?"偏空 ↓":"方向待核")+" "+(modelData.price!=null?Number(modelData.price).toFixed(2):"待核")):(modelData.tracking?(modelData.price!=null&&modelData.change_pct!=null?Number(modelData.price).toFixed(2)+"  "+(Number(modelData.change_pct)>=0?"+":"")+Number(modelData.change_pct).toFixed(2)+"%":(modelData.status||"追蹤")):((modelData.price!=null?Number(modelData.price).toFixed(2):"待核")+" "+(modelData.status||"")));color:modelData.confirmed?(modelData.live?(modelData.direction===1?"#ef6558":"#42b77b"):"#aa9b84"):win.tone(modelData);font.pixelSize:14;elide:Text.ElideRight}
                                 Text{width:72;text:modelData.confirmed?(modelData.time||""):modelData.tracking?(modelData.angle!=null?Number(modelData.angle).toFixed(1)+"°":""):Math.max(0,Math.ceil((modelData.expires||0)-win.clockSec))+"秒";color:win.pale;font.pixelSize:12;horizontalAlignment:Text.AlignRight}
                             }
                             Row{visible:!modelData.confirmed&&!modelData.tracking;width:parent.width;height:5;spacing:3
                                 Repeater{model:5;Rectangle{required property int index;width:(list.width-24)/5;height:5;radius:2;color:index<(itemCard.modelData.stage||0)?win.tone(itemCard.modelData):"#403b33"}}
                             }
-                            Text{width:parent.width;elide:Text.ElideRight;color:"#c9baa0";font.pixelSize:12;text:modelData.confirmed?((modelData.lots||0)+"張｜"+(modelData.angle!=null?Number(modelData.angle).toFixed(1)+"°":"盤口")):modelData.tracking?((modelData.lots!=null?modelData.lots+"張｜":"")+(modelData.shape||"追蹤")):("成交 "+Math.min(3,modelData.trades||0)+"/3｜同向 "+(modelData.moves||0)+"/2")}
+                            Text{width:parent.width;elide:Text.ElideRight;color:"#c9baa0";font.pixelSize:12;text:modelData.confirmed?((modelData.lots||0)+"張｜"+(modelData.angle!=null?Number(modelData.angle).toFixed(1)+"°":"盤口")):modelData.tracking?((modelData.lots!=null?modelData.lots+"張｜":"")+(modelData.shape||modelData.status||"追蹤")):("成交 "+Math.min(3,modelData.trades||0)+"/3｜同向 "+(modelData.moves||0)+"/2")}
                         }
                         MouseArea{anchors.fill:parent;enabled:!modelData.heading;onClicked:win.select(modelData,list.attackLayer);onDoubleClicked:{win.select(modelData,list.attackLayer);if(modelData.confirmed)win.checkedId=modelData.id}}
                     }
                 }
+    component FilterField:Column{
+        property string label:""
+        property alias text:editor.text
+        spacing:3
+        height:59
+        Text{width:parent.width;text:parent.label;color:win.gold;font.pixelSize:13;elide:Text.ElideRight}
+        Rectangle{
+            width:parent.width;height:36;radius:4;color:"#24201b";border.color:editor.activeFocus?win.gold:"#78603e"
+            TextInput{
+                id:editor;anchors.fill:parent;anchors.margins:6;color:win.pale;font.pixelSize:17
+                clip:true;selectByMouse:true;inputMethodHints:Qt.ImhFormattedNumbersOnly
+                verticalAlignment:TextInput.AlignVCenter;horizontalAlignment:TextInput.AlignRight
+            }
+        }
+    }
     component GoldButton:Rectangle{
         property string label:"";property bool available:true;signal tapped()
         color:"#24201b";border.color:"#78603e";radius:4;opacity:available?1:.4
@@ -98,11 +133,31 @@ Window {
                     Text{text:"當沖偵察機 R"+Qt.application.version;color:win.gold;font.pixelSize:19}
                     Text{text:Qt.formatTime(new Date(win.clockSec*1000),"HH:mm:ss")+"｜"+(win.snapshot.running?(win.snapshot.source||"PChome"):"尚未啟動");color:win.pale;font.pixelSize:13}
                 }
-                GoldButton{width:44;height:36;label:win.settings?"×":"⚙";onTapped:win.settings=!win.settings}
+                GoldButton{width:44;height:36;label:win.settings?"×":"⚙";onTapped:{win.settings=!win.settings;if(win.settings)win.loadFilters()}}
             }
             Flickable{
                 visible:win.settings;width:parent.width;height:Math.max(0,layout.height-48);contentHeight:settingsColumn.height;clip:true
                 Column{id:settingsColumn;width:parent.width;spacing:9
+                    Text{text:"巡邏標的過濾";color:win.gold;font.pixelSize:18;width:parent.width}
+                    Row{
+                        width:parent.width;height:34;spacing:4
+                        GoldButton{width:(parent.width-4)/2;height:34;label:"雙向幅度";color:win.filterAbsolute?"#542c32":"#24201b";border.width:win.filterAbsolute?2:1;onTapped:win.filterAbsolute=true}
+                        GoldButton{width:(parent.width-4)/2;height:34;label:"正負漲跌區間";color:!win.filterAbsolute?"#542c32":"#24201b";border.width:!win.filterAbsolute?2:1;onTapped:win.filterAbsolute=false}
+                    }
+                    Row{
+                        width:parent.width;spacing:8
+                        FilterField{id:filterMinPct;width:(parent.width-8)/2;label:win.filterAbsolute?"最小幅度 (%)":"漲跌幅下限 (%)";text:"0"}
+                        FilterField{id:filterMaxPct;width:(parent.width-8)/2;label:win.filterAbsolute?"最大幅度 (%)":"漲跌幅上限 (%)";text:"100"}
+                    }
+                    Row{
+                        width:parent.width;spacing:8
+                        FilterField{id:filterMinLots;width:(parent.width-8)/2;label:"最低成交張數";text:"0"}
+                        FilterField{id:filterMinPrice;width:(parent.width-8)/2;label:"最低股價（元）";text:"0"}
+                    }
+                    Text{width:parent.width;text:"張數 0＝原分時門檻（開盤5分鐘1000張，其後3000張）；價格 0＝不限。";color:"#aaa";font.pixelSize:12;wrapMode:Text.Wrap}
+                    Text{visible:win.filterMessage!=="";width:parent.width;text:win.filterMessage;color:"#ef6558";font.pixelSize:13;wrapMode:Text.Wrap}
+                    GoldButton{width:parent.width;height:40;label:"儲存並重新巡邏";color:"#542c32";border.width:2;onTapped:win.applyFilters()}
+                    Rectangle{width:parent.width;height:1;color:"#78603e"}
                     Text{text:dbStatus;color:win.pale;font.pixelSize:14;width:parent.width;wrapMode:Text.Wrap}
                     GoldButton{width:parent.width;height:42;label:"縮小為桌面小雷達";onTapped:overlayBridge.openOverlay()}
                     GoldButton{width:parent.width;height:42;label:"啟動主畫面巡邏";onTapped:overlayBridge.startDashboard()}
@@ -125,12 +180,12 @@ Window {
                     Repeater{model:(win.snapshot.market||"加權待核\n櫃買待核").split("\n")
                         Text{required property string modelData;width:market.width;text:modelData;color:win.marketColor(modelData);font.pixelSize:15;wrapMode:Text.Wrap}
                     }
-                    Text{width:parent.width;text:win.snapshot.status||"等待巡邏";color:"#a99c87";font.pixelSize:12;elide:Text.ElideRight}
+                    Text{width:parent.width;text:(win.snapshot.validCount>=0?("有效 "+win.snapshot.validCount+"/"+win.snapshot.groupCount+"｜"):"")+(win.snapshot.status||"等待巡邏");color:"#a99c87";font.pixelSize:12;elide:Text.ElideRight}
                 }
                 Item {
                     id:splitArea;width:parent.width;height:Math.max(0,mainPanel.height-market.height-footer.height-14)
                     property real usable:Math.max(0,height-66)
-                    Text{id:trackTitle;anchors.top:parent.top;width:parent.width;height:23;text:"拐點追蹤｜120秒｜"+win.watchGroup+" "+(win.snapshot.groupCount>=0?win.snapshot.groupCount+"檔":"待讀取");color:win.gold;font.pixelSize:15}
+                    Text{id:trackTitle;anchors.top:parent.top;width:parent.width;height:23;text:"拐點追蹤｜120秒｜"+(win.snapshot.eligibleCount>=0?("符合 "+win.snapshot.eligibleCount+"/"+win.snapshot.groupCount+"檔"):(win.snapshot.groupCount>=0?win.snapshot.groupCount+"檔待篩選":"待讀取"));color:win.gold;font.pixelSize:15}
                     SectorList{id:trackingList;anchors.top:trackTitle.bottom;width:parent.width;height:splitArea.usable*win.splitRatio}
                     Rectangle{
                         id:handle;anchors.top:trackingList.bottom;width:parent.width;height:20;color:"#30271d";radius:3
