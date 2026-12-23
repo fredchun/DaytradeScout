@@ -88,24 +88,35 @@ final class ScoutRules {
     // User-configurable initial quote filter (not a transaction direction vote).
     // A fixed volume of zero selects the existing time-of-day threshold.
     static final class ScanFilter {
-        final boolean absolute; final double minPct,maxPct,minPrice; final int minLots;
+        final boolean absolute; final double minPct,maxPct,minPrice,maxPrice,minAmplitude; final int minLots;
         ScanFilter(boolean absolute,double minPct,double maxPct,int minLots,double minPrice){
-            if(!Double.isFinite(minPct)||!Double.isFinite(maxPct)||!Double.isFinite(minPrice)||minPct>maxPct
-                ||minPct< (absolute?0:-100)||maxPct>1000||minLots<0||minPrice<0)throw new IllegalArgumentException("invalid scan filter");
-            this.absolute=absolute;this.minPct=minPct;this.maxPct=maxPct;this.minLots=minLots;this.minPrice=minPrice;
+            this(absolute,minPct,maxPct,minLots,minPrice,0,0);
         }
-        static ScanFilter defaults(){return new ScanFilter(true,0,100,0,0);}
+        ScanFilter(boolean absolute,double minPct,double maxPct,int minLots,double minPrice,double maxPrice,double minAmplitude){
+            if(!Double.isFinite(minPct)||!Double.isFinite(maxPct)||!Double.isFinite(minPrice)||!Double.isFinite(maxPrice)||!Double.isFinite(minAmplitude)||minPct>maxPct
+                ||minPct< (absolute?0:-100)||maxPct>1000||minLots<0||minLots>500000||minPrice<0||maxPrice<0||maxPrice>0&&maxPrice<minPrice||minAmplitude<0)throw new IllegalArgumentException("invalid scan filter");
+            this.absolute=absolute;this.minPct=minPct;this.maxPct=maxPct;this.minLots=minLots;this.minPrice=minPrice;this.maxPrice=maxPrice;this.minAmplitude=minAmplitude;
+        }
+        static ScanFilter daFuGuiPool(){return new ScanFilter(false,-10,10,5000,100,600,4);}
+        static ScanFilter daFuGuiRadar(){return new ScanFilter(true,.5,7.5,0,20,500,1.5);}
+
+        static ScanFilter defaults(){return daFuGuiPool();} // Fred’s confirmed DaFuGui R9.4.4 preset, 2026-12-23
         int threshold(int minute){int auto=minimum(minute);return auto<0?auto:minLots==0?auto:minLots;}
-        boolean same(ScanFilter f){return f!=null&&absolute==f.absolute&&minPct==f.minPct&&maxPct==f.maxPct&&minLots==f.minLots&&minPrice==f.minPrice;}
+        boolean same(ScanFilter f){return f!=null&&absolute==f.absolute&&minPct==f.minPct&&maxPct==f.maxPct&&minLots==f.minLots&&minPrice==f.minPrice&&maxPrice==f.maxPrice&&minAmplitude==f.minAmplitude;}
         static double changePct(double price,double ref){return Double.isFinite(price)&&Double.isFinite(ref)&&price>0&&ref>0?(price-ref)/ref*100:Double.NaN;}
-        String reject(double price,double ref,long lots,int minute){
+        static double amplitudePct(double price,double ref,double high,double low){
+            return Double.isFinite(price)&&Double.isFinite(ref)&&Double.isFinite(high)&&Double.isFinite(low)&&price>0&&ref>0&&low>0&&high>=low&&price>=low-1e-8&&price<=high+1e-8?(high-low)/ref*100:Double.NaN;
+        }
+        String reject(double price,double ref,long lots,int minute){return reject(price,ref,lots,minute,Double.NaN);}
+        String reject(double price,double ref,long lots,int minute,double amplitude){
             double change=changePct(price,ref);int threshold=threshold(minute);
             if(!Double.isFinite(change)||lots<0)return "FILTER_QUOTE_INVALID";
             if(threshold<0)return "OFF_SESSION";
-            if(price+1e-8<minPrice)return "FILTER_PRICE";
+            if(price+1e-8<minPrice||maxPrice>0&&price-1e-8>maxPrice)return "FILTER_PRICE";
             if(lots<threshold)return "FILTER_VOLUME";
             double value=absolute?Math.abs(change):change;
             if(value+1e-8<minPct||value-1e-8>maxPct)return "FILTER_CHANGE";
+            if(minAmplitude>0){if(!Double.isFinite(amplitude))return "FILTER_AMPLITUDE_UNKNOWN";if(amplitude+1e-8<minAmplitude)return "FILTER_AMPLITUDE";}
             return "";
         }
     }

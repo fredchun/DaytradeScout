@@ -10,19 +10,25 @@ Window {
     property real splitRatio: Math.max(0.2,Math.min(0.8,uiSettings.splitRatio))
     property string rawState:""
     property bool settings:false
-    property bool filterAbsolute:true
+    property bool filterAbsolute:false
     property string filterMessage:""
     function loadFilters(){
-        var f={absolute:true,minPct:0,maxPct:100,minLots:0,minPrice:0}
+        var f={absolute:false,minPct:-10,maxPct:10,minLots:5000,minPrice:100,maxPrice:600,minAmplitude:4}
         if(Qt.platform.os==="android"){try{var saved=JSON.parse(overlayBridge.scanFilterJson());for(var k in f)if(saved[k]!==undefined)f[k]=saved[k]}catch(e){}}
-        filterAbsolute=f.absolute;filterMinPct.text=String(f.minPct);filterMaxPct.text=String(f.maxPct);filterMinLots.text=String(f.minLots);filterMinPrice.text=String(f.minPrice);filterMessage=""
+        fillFilters(f)
+    }
+    function fillFilters(f){
+        filterAbsolute=f.absolute;filterMinPct.text=String(f.minPct);filterMaxPct.text=String(f.maxPct);filterMinLots.text=String(f.minLots);filterMinPrice.text=String(f.minPrice);filterMaxPrice.text=String(f.maxPrice);filterAmplitude.text=String(f.minAmplitude);filterMessage=""
+    }
+    function useDfgPreset(pool){
+        fillFilters(pool?{absolute:false,minPct:-10,maxPct:10,minLots:5000,minPrice:100,maxPrice:600,minAmplitude:4}:{absolute:true,minPct:.5,maxPct:7.5,minLots:0,minPrice:20,maxPrice:500,minAmplitude:1.5})
     }
     function applyFilters(){
-        var values=[filterMinPct.text,filterMaxPct.text,filterMinLots.text,filterMinPrice.text]
+        var values=[filterMinPct.text,filterMaxPct.text,filterMinLots.text,filterMinPrice.text,filterMaxPrice.text,filterAmplitude.text]
         for(var i=0;i<values.length;i++){if(values[i].trim()===""||!isFinite(Number(values[i]))){filterMessage="請輸入有效數值";return}}
-        var lo=Number(values[0]),hi=Number(values[1]),lots=Number(values[2]),price=Number(values[3])
-        if(lo>hi||lo<(filterAbsolute?0:-100)||hi>1000||lots<0||lots>2147483647||lots!==Math.floor(lots)||price<0){filterMessage="請檢查幅度區間、張數與股價";return}
-        var cfg={absolute:filterAbsolute,minPct:lo,maxPct:hi,minLots:lots,minPrice:price}
+        var lo=Number(values[0]),hi=Number(values[1]),lots=Number(values[2]),price=Number(values[3]),maxPrice=Number(values[4]),amp=Number(values[5])
+        if(lo>hi||lo<(filterAbsolute?0:-100)||hi>1000||lots<0||lots>500000||lots!==Math.floor(lots)||price<0||maxPrice<0||(maxPrice>0&&maxPrice<price)||amp<0){filterMessage="請檢查幅度區間、張數與股價";return}
+        var cfg={absolute:filterAbsolute,minPct:lo,maxPct:hi,minLots:lots,minPrice:price,maxPrice:maxPrice,minAmplitude:amp}
         if(!overlayBridge.setScanFilterJson(JSON.stringify(cfg))){filterMessage="設定儲存失敗";return}
         selectedCode="";selectedSymbol="";selectedId=-1;checkedId=-1;selectedAttack=false
         // Old live cards cannot be used after new settings: wait for the service's fresh snapshot.
@@ -103,15 +109,21 @@ Window {
                     }
                 }
     component FilterField:Column{
+        id:field
         property string label:""
+        property int step:0
+        function bump(delta){var v=Number(editor.text);if(!isFinite(v))v=0;editor.text=String(Math.max(0,Math.min(500000,Math.round(v+delta))))}
+
         property alias text:editor.text
         spacing:3
         height:59
         Text{width:parent.width;text:parent.label;color:win.gold;font.pixelSize:13;elide:Text.ElideRight}
         Rectangle{
             width:parent.width;height:36;radius:4;color:"#24201b";border.color:editor.activeFocus?win.gold:"#78603e"
+            GoldButton{id:minusStep;visible:field.step>0;anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter;width:field.step>0?28:0;height:32;label:"−";onTapped:field.bump(-field.step)}
+            GoldButton{id:plusStep;visible:field.step>0;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:field.step>0?28:0;height:32;label:"+";onTapped:field.bump(field.step)}
             TextInput{
-                id:editor;anchors.fill:parent;anchors.margins:6;color:win.pale;font.pixelSize:17
+                id:editor;anchors.left:minusStep.right;anchors.right:plusStep.left;anchors.top:parent.top;anchors.bottom:parent.bottom;anchors.margins:5;color:win.pale;font.pixelSize:16
                 clip:true;selectByMouse:true;inputMethodHints:Qt.ImhFormattedNumbersOnly
                 verticalAlignment:TextInput.AlignVCenter;horizontalAlignment:TextInput.AlignRight
             }
@@ -139,6 +151,19 @@ Window {
                 visible:win.settings;width:parent.width;height:Math.max(0,layout.height-48);contentHeight:settingsColumn.height;clip:true
                 Column{id:settingsColumn;width:parent.width;spacing:9
                     Text{text:"巡邏標的過濾";color:win.gold;font.pixelSize:18;width:parent.width}
+                    Row{width:parent.width;height:34;spacing:4
+                        GoldButton{width:(parent.width-4)/2;height:34;label:"大富貴共用";onTapped:win.useDfgPreset(true)}
+                        GoldButton{width:(parent.width-4)/2;height:34;label:"大富貴雷達";onTapped:win.useDfgPreset(false)}
+                    }
+                    Row{width:parent.width;spacing:8
+                        FilterField{id:filterMinPrice;width:(parent.width-8)/2;label:"價格下限（元）";text:"100"}
+                        FilterField{id:filterMaxPrice;width:(parent.width-8)/2;label:"價格上限（元）";text:"600"}
+                    }
+                    Row{width:parent.width;spacing:8
+                        FilterField{id:filterMinLots;width:(parent.width-8)/2;label:"量下限（張）";text:"5000";step:500}
+                        FilterField{id:filterAmplitude;width:(parent.width-8)/2;label:"振幅下限（%）";text:"4"}
+                    }
+
                     Row{
                         width:parent.width;height:34;spacing:4
                         GoldButton{width:(parent.width-4)/2;height:34;label:"雙向幅度";color:win.filterAbsolute?"#542c32":"#24201b";border.width:win.filterAbsolute?2:1;onTapped:win.filterAbsolute=true}
@@ -146,15 +171,10 @@ Window {
                     }
                     Row{
                         width:parent.width;spacing:8
-                        FilterField{id:filterMinPct;width:(parent.width-8)/2;label:win.filterAbsolute?"最小幅度 (%)":"漲跌幅下限 (%)";text:"0"}
-                        FilterField{id:filterMaxPct;width:(parent.width-8)/2;label:win.filterAbsolute?"最大幅度 (%)":"漲跌幅上限 (%)";text:"100"}
+                        FilterField{id:filterMinPct;width:(parent.width-8)/2;label:win.filterAbsolute?"幅度下限%":"漲跌下限%";text:"-10"}
+                        FilterField{id:filterMaxPct;width:(parent.width-8)/2;label:win.filterAbsolute?"幅度上限%":"漲跌上限%";text:"10"}
                     }
-                    Row{
-                        width:parent.width;spacing:8
-                        FilterField{id:filterMinLots;width:(parent.width-8)/2;label:"最低成交張數";text:"0"}
-                        FilterField{id:filterMinPrice;width:(parent.width-8)/2;label:"最低股價（元）";text:"0"}
-                    }
-                    Text{width:parent.width;text:"張數 0＝原分時門檻（開盤5分鐘1000張，其後3000張）；價格 0＝不限。";color:"#aaa";font.pixelSize:12;wrapMode:Text.Wrap}
+                    Text{width:parent.width;text:"張數0＝原分時門檻（1000／3000張），價格上限及振幅0＝不限。";color:"#aaa";font.pixelSize:12;wrapMode:Text.Wrap}
                     Text{visible:win.filterMessage!=="";width:parent.width;text:win.filterMessage;color:"#ef6558";font.pixelSize:13;wrapMode:Text.Wrap}
                     GoldButton{width:parent.width;height:40;label:"儲存並重新巡邏";color:"#542c32";border.width:2;onTapped:win.applyFilters()}
                     Rectangle{width:parent.width;height:1;color:"#78603e"}
