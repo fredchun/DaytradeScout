@@ -60,6 +60,12 @@ public class ScoutActivity extends QtActivity {
     public void setScoutAutoObservation(boolean enabled){DfgObservation.setAutomatic(this,enabled);}
     public void openScoutObservation(String symbol){DfgObservation.launch(this,symbol,false,-1,0);}
     public void setScoutSource(String source){ScoutPatrol.setSelectedSource(this,source);}
+    public void setScoutWatchGroup(String group){
+        String next=ScoutPatrol.normalizeGroup(group);
+        if(next.equals(ScoutPatrol.selectedGroup(this)))return;
+        ScoutPatrol.setSelectedGroup(this,next);
+        ScoutService.changeWatchGroup();
+    }
     public void openDataAccess(){
         try{if(android.os.Build.VERSION.SDK_INT>=30&&!android.os.Environment.isExternalStorageManager())startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));else Toast.makeText(this,"已有共用資料讀取授權",Toast.LENGTH_SHORT).show();}catch(Exception e){Toast.makeText(this,"請在系統設定允許共用資料存取",Toast.LENGTH_LONG).show();}
     }

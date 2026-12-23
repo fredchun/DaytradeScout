@@ -10,6 +10,8 @@ Window {
     property real splitRatio: Math.max(0.2,Math.min(0.8,uiSettings.splitRatio))
     property string rawState:""
     property bool settings:false
+    readonly property string watchGroup:snapshot.watchGroup||"雷達龍頭"
+    function changeWatchGroup(group){if(group===watchGroup)return;selectedCode="";selectedSymbol="";selectedId=-1;checkedId=-1;selectedAttack=false;overlayBridge.setWatchGroup(group)}
     property string selectedCode:""
     property string selectedSymbol:""
     property real selectedId:-1
@@ -115,6 +117,11 @@ Window {
             Column{
                 id:mainPanel;visible:!win.settings;width:parent.width;height:Math.max(0,layout.height-48);spacing:7
                 Column{id:market;width:parent.width;spacing:3
+                    Row{width:parent.width;height:34;spacing:4
+                        Repeater{model:[{name:"雷達龍頭",label:"① 龍頭"},{name:"外資買超50",label:"② 外資買"},{name:"外資賣超50",label:"③ 外資賣"}]
+                            GoldButton{required property var modelData;width:(market.width-8)/3;height:34;label:modelData.label;color:win.watchGroup===modelData.name?"#542c32":"#24201b";border.color:win.watchGroup===modelData.name?win.gold:"#78603e";border.width:win.watchGroup===modelData.name?2:1;onTapped:win.changeWatchGroup(modelData.name)}
+                        }
+                    }
                     Repeater{model:(win.snapshot.market||"加權待核\n櫃買待核").split("\n")
                         Text{required property string modelData;width:market.width;text:modelData;color:win.marketColor(modelData);font.pixelSize:15;wrapMode:Text.Wrap}
                     }
@@ -123,7 +130,7 @@ Window {
                 Item {
                     id:splitArea;width:parent.width;height:Math.max(0,mainPanel.height-market.height-footer.height-14)
                     property real usable:Math.max(0,height-66)
-                    Text{id:trackTitle;anchors.top:parent.top;width:parent.width;height:23;text:"拐點追蹤｜120秒";color:win.gold;font.pixelSize:15}
+                    Text{id:trackTitle;anchors.top:parent.top;width:parent.width;height:23;text:"拐點追蹤｜120秒｜"+win.watchGroup+" "+(win.snapshot.groupCount>=0?win.snapshot.groupCount+"檔":"待讀取");color:win.gold;font.pixelSize:15}
                     SectorList{id:trackingList;anchors.top:trackTitle.bottom;width:parent.width;height:splitArea.usable*win.splitRatio}
                     Rectangle{
                         id:handle;anchors.top:trackingList.bottom;width:parent.width;height:20;color:"#30271d";radius:3

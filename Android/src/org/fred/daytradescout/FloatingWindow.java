@@ -44,6 +44,9 @@ final class FloatingWindow {
     private final java.util.HashMap<String,Integer> counts=new java.util.HashMap<>();
     private String turnDay="";
     private String patrolSummary,patrolMarket,patrolStatus;
+    private int groupCount=-1;
+    void setGroupCount(int count){groupCount=count;publishDashboard();}
+    void resetWatchGroup(){minimizeNotice();autoEvidence=null;activeIds.clear();pendingRows.clear();trackingRows.clear();recentTurns.clear();counts.clear();scoutCounts.clear();sectors.clear();groupCount=-1;patrolSummary=null;patrolMarket=null;patrolStatus="切換追蹤來源｜等待舊巡邏停止";restoreToday();refreshStatus();publishDashboard();}
     private java.util.Set<Long> activeIds=new java.util.HashSet<>();
     private final java.util.ArrayList<org.json.JSONObject> pendingRows=new java.util.ArrayList<>();
     private final java.util.ArrayList<org.json.JSONObject> trackingRows=new java.util.ArrayList<>();
@@ -65,7 +68,7 @@ final class FloatingWindow {
             for(Turn t:recentTurns){String code=codeOnly(t.code);confirmed.put(new org.json.JSONObject().put("id",t.id).put("code",code).put("symbol",t.code).put("name",t.name).put("sector",boardLabel(sectors.getOrDefault(code,"未分類"))).put("count",scoutCounts.getOrDefault(code,0)).put("confirmedCount",counts.getOrDefault(t.code,1)).put("price",Double.isFinite(t.referencePrice)?t.referencePrice:org.json.JSONObject.NULL).put("time",dateText(t.confirmed,"HH:mm:ss")).put("lots",t.lots).put("angle",Double.isFinite(t.angle)?t.angle:org.json.JSONObject.NULL).put("direction",t.direction).put("live",activeIds.contains(t.id)));}
             org.json.JSONArray tracking=new org.json.JSONArray();
             for(org.json.JSONObject row:trackingRows){org.json.JSONObject copy=new org.json.JSONObject(row.toString());String code=copy.optString("code");copy.put("sector",boardLabel(sectors.getOrDefault(code,copy.optString("sector"))));copy.put("count",scoutCounts.getOrDefault(code,0));tracking.put(copy);}
-            ScoutService.setDashboardJson(new org.json.JSONObject().put("tracking",tracking).put("running",true).put("market",patrolMarket==null?"加權待核\n櫃買待核":patrolMarket).put("status",patrolStatus==null?"":patrolStatus).put("source",ScoutPatrol.selectedSource(context)).put("pending",pending).put("confirmed",confirmed).put("active",activeIds.size()).toString());
+            ScoutService.setDashboardJson(new org.json.JSONObject().put("tracking",tracking).put("running",true).put("market",patrolMarket==null?"加權待核\n櫃買待核":patrolMarket).put("status",patrolStatus==null?"":patrolStatus).put("source",ScoutPatrol.selectedSource(context)).put("watchGroup",ScoutPatrol.selectedGroup(context)).put("groupCount",groupCount).put("pending",pending).put("confirmed",confirmed).put("active",activeIds.size()).toString());
         }catch(Exception ignored){}
     }
 
@@ -185,7 +188,7 @@ final class FloatingWindow {
             android.database.Cursor c=db.rawQuery("SELECT id,symbol,event_ts,payload FROM events WHERE kind='ATTACK' AND event_ts>=? AND event_ts<?",new String[]{Long.toString(start),Long.toString(start+86400)})){
             while(c.moveToNext()){
                 try{
-                    String code=c.getString(1);org.json.JSONObject payload=new org.json.JSONObject(c.getString(3));org.json.JSONObject m=payload.optJSONObject("metrics");if(m==null)continue;
+                    String code=c.getString(1);org.json.JSONObject payload=new org.json.JSONObject(c.getString(3));org.json.JSONObject m=payload.optJSONObject("metrics");if(m==null||!ScoutPatrol.selectedGroup(context).equals(payload.optString("watchlist_group",ScoutPatrol.RADAR_GROUP)))continue;
                     double angle=m.optDouble("stock_angle",Double.NaN);long confirmed=m.optLong("confirmed_ts",c.getLong(2));
                     if(confirmed<start||confirmed>=start+86400||!m.optBoolean("alert_allowed",true)||!ScoutStatus.alertHours(confirmed*1000L))continue;
                     String name=m.optString("stock_name",names.getOrDefault(code.split("\\.",2)[0],""));

@@ -51,6 +51,11 @@ public:
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([symbol]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto code=QJniObject::fromString(symbol);if(ctx.isValid())ctx.callMethod<void>("openScoutObservation",code.object<jstring>());return {};});
 #endif
     }
+    Q_INVOKABLE void setWatchGroup(const QString &group){
+#ifdef Q_OS_ANDROID
+        QNativeInterface::QAndroidApplication::runOnAndroidMainThread([group]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(group);if(ctx.isValid())ctx.callMethod<void>("setScoutWatchGroup",val.object<jstring>());return {};});
+#endif
+    }
     Q_INVOKABLE void setSource(const QString &source){
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([source]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(source);if(ctx.isValid())ctx.callMethod<void>("setScoutSource",val.object<jstring>());return {};});
