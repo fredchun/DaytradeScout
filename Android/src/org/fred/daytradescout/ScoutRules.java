@@ -17,7 +17,7 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7.4-dual-pivot";
-    static final String SCHEDULER_REVISION="R7.4.1-scan-filter";
+    static final String SCHEDULER_REVISION="R7.4.2-pool-rules";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
@@ -118,6 +118,69 @@ final class ScoutRules {
             if(value+1e-8<minPct||value-1e-8>maxPct)return "FILTER_CHANGE";
             if(minAmplitude>0){if(!Double.isFinite(amplitude))return "FILTER_AMPLITUDE_UNKNOWN";if(amplitude+1e-8<minAmplitude)return "FILTER_AMPLITUDE";}
             return "";
+        }
+    }
+
+    // Port DaFuGui R9.4.4 src/pool.h: each enabled rule is AND, enabled rules are OR.
+    // Quote freshness for display/initial screening is independent from event-generation watermark.
+    static boolean screenQuoteFresh(long cut,long observed){return fresh(cut,observed,TURN_QUOTE_MAX_SEC);}
+    // A new completed pivot still must occur after watermark; minute precision cannot prove a new trade.
+    static boolean turnObservationFresh(long cut,long observed,long watermark,boolean exact){
+        return screenQuoteFresh(cut,observed)&&(exact?observed>watermark:observed+59>watermark);
+    }
+    // Pure validator for the official screening snapshot; no Android or network dependency.
+    static final class MisScreen {
+        final long observed,lots;final double price,ref,high,low;
+        MisScreen(long observed,long lots,double price,double ref,double high,double low){this.observed=observed;this.lots=lots;this.price=price;this.ref=ref;this.high=high;this.low=low;}
+    }
+    static double misNumber(String raw){try{double n=Double.parseDouble(raw.replace(",",""));return Double.isFinite(n)?n:Double.NaN;}catch(Exception ex){return Double.NaN;}}
+    static MisScreen misScreen(String expectedEx,String expectedCode,String ex,String code,String ch,String date,String time,long epoch,String z,String y,String v,String h,String l,long received){
+        try{
+            if(!expectedEx.equals(ex)||!expectedCode.equals(code)||!ch.equals(code+".tw"))return null;
+            java.time.ZoneId tz=java.time.ZoneId.of("Asia/Taipei");
+            java.time.LocalDate day=java.time.LocalDate.parse(date,java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
+            java.time.LocalTime clock=java.time.LocalTime.parse(time);
+            long observed=day.atTime(clock).atZone(tz).toEpochSecond();
+            if(!day.equals(java.time.Instant.ofEpochSecond(received).atZone(tz).toLocalDate())||day.getDayOfWeek().getValue()>5||minimum(clock.getHour()*60+clock.getMinute())<0||!screenQuoteFresh(received,observed)||epoch<=0||epoch/1000!=observed)return null;
+            double p=misNumber(z),ref=misNumber(y),vol=misNumber(v),high=misNumber(h),low=misNumber(l);
+            if(!(p>0&&ref>0&&vol>=0&&vol<=1000000000&&vol==Math.rint(vol)))return null;
+            if(!Double.isFinite(ScanFilter.amplitudePct(p,ref,high,low))){high=Double.NaN;low=Double.NaN;}
+            return new MisScreen(observed,(long)vol,p,ref,high,low);
+        }catch(Exception invalid){return null;}
+    }
+    static final class PoolRule {
+        final String name;final boolean enabled,amplitudeEnabled;final double minPrice,maxPrice,minPct,maxPct,minAmp;final int minLots;
+        PoolRule(String name,boolean enabled,double minPrice,double maxPrice,int minLots,boolean amplitudeEnabled,double minAmp,double minPct,double maxPct){
+            if(name==null||name.trim().isEmpty()||!Double.isFinite(minPrice)||!Double.isFinite(maxPrice)||!Double.isFinite(minAmp)||!Double.isFinite(minPct)||!Double.isFinite(maxPct)||minPrice<0||maxPrice<minPrice||minLots<0||minLots>500000||minAmp<0||minPct>maxPct)throw new IllegalArgumentException("invalid pool rule");
+            this.name=name.trim();this.enabled=enabled;this.minPrice=minPrice;this.maxPrice=maxPrice;this.minLots=minLots;this.amplitudeEnabled=amplitudeEnabled;this.minAmp=minAmp;this.minPct=minPct;this.maxPct=maxPct;
+        }
+        String reject(double price,double change,long lots,double amp){
+            if(!enabled)return "FILTER_DISABLED";
+            if(price<minPrice||price>maxPrice)return "FILTER_PRICE";
+            if(lots<minLots)return "FILTER_VOLUME";
+            if(change<minPct-1e-8||change>maxPct+1e-8)return "FILTER_CHANGE";
+            if(amplitudeEnabled&&(!Double.isFinite(amp)||amp<minAmp-1e-8))return Double.isFinite(amp)?"FILTER_AMPLITUDE":"FILTER_AMPLITUDE_UNKNOWN";
+            return "";
+        }
+        boolean same(PoolRule r){return name.equals(r.name)&&enabled==r.enabled&&minPrice==r.minPrice&&maxPrice==r.maxPrice&&minLots==r.minLots&&amplitudeEnabled==r.amplitudeEnabled&&minAmp==r.minAmp&&minPct==r.minPct&&maxPct==r.maxPct;}
+    }
+    static final class PoolFilter {
+        final java.util.List<PoolRule> rules;
+        PoolFilter(java.util.List<PoolRule> r){if(r==null||r.size()>32)throw new IllegalArgumentException("invalid rule count");rules=java.util.Collections.unmodifiableList(new java.util.ArrayList<>(r));}
+        static PoolFilter defaults(){return new PoolFilter(java.util.Collections.singletonList(new PoolRule("共用",true,100,600,5000,true,4,-10,10)));}
+        boolean same(PoolFilter f){if(f==null||rules.size()!=f.rules.size())return false;for(int i=0;i<rules.size();i++)if(!rules.get(i).same(f.rules.get(i)))return false;return true;}
+        String reject(double p,double ref,long lots,int minute,double amp){
+            if(minimum(minute)<0)return "OFF_SESSION";
+            double pct=ScanFilter.changePct(p,ref);if(!Double.isFinite(pct)||lots<0)return "FILTER_QUOTE_INVALID";
+            String reason="FILTER_DISABLED";boolean unknown=false;
+            for(PoolRule r:rules){if(!r.enabled)continue;String why=r.reject(p,pct,lots,amp);if(why.isEmpty())return "";if(why.equals("FILTER_AMPLITUDE_UNKNOWN"))unknown=true;reason=why;}
+            return unknown?"FILTER_AMPLITUDE_UNKNOWN":reason;
+        }
+        int threshold(double p,double ref,long lots,int minute,double amp){
+            if(minimum(minute)<0)return -1;
+            int min=Integer.MAX_VALUE;double pct=ScanFilter.changePct(p,ref);
+            for(PoolRule r:rules)if(r.enabled&&r.reject(p,pct,lots,amp).isEmpty())min=Math.min(min,r.minLots);
+            return min==Integer.MAX_VALUE?minimum(minute):Math.max(1,min);
         }
     }
 

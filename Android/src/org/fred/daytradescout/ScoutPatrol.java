@@ -16,11 +16,11 @@ import java.util.regex.*;
 
 /** Independent read-only leader patrol. No orders and no fabricated signals. */
 final class ScoutPatrol implements AutoCloseable {
-    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection,long referencePriceTs,String triggerRoute,String source){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void tracking(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){} default void groupCount(int count){} default void filterCounts(int valid,int eligible){}}
+    interface Listener {void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot);default void turn(long eventId,String code,String name,double angle,long confirmed,long lots,boolean volumeVerified,long observed,double referencePrice,int direction,int researchDirection,long referencePriceTs,String triggerRoute,String source){} default void active(java.util.Set<Long> ids){} default void pending(java.util.List<String> rows){} default void tracking(java.util.List<String> rows){} default void metadata(java.util.Map<String,Integer> counts,java.util.Map<String,String> sectors){} default void groupCount(int count){} default void filterCounts(int valid,int eligible,int rejected,int waiting,int active){}}
     private static final String DB="/storage/emulated/0/Documents/DaFuGui/DaFuGui_Mobile.sqlite";
     private static final ZoneId TZ=ZoneId.of("Asia/Taipei");
     private static final DateTimeFormatter CLOCK=DateTimeFormatter.ofPattern("HH:mm:ss");
-    private final Context context;private final Listener listener;private final String watchGroup;private final ScoutRules.ScanFilter scanFilter;
+    private final Context context;private final Listener listener;private final String watchGroup;private final ScoutRules.PoolFilter scanFilter;
     private final Handler handler=new Handler(Looper.getMainLooper());
     private final ExecutorService controller=Executors.newSingleThreadExecutor(), pool=Executors.newFixedThreadPool(4), domPool=Executors.newFixedThreadPool(4);
     private final java.util.concurrent.atomic.AtomicInteger turnCount=new java.util.concurrent.atomic.AtomicInteger();
@@ -34,30 +34,44 @@ final class ScoutPatrol implements AutoCloseable {
     static String selectedGroup(Context c){return normalizeGroup(c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(GROUP_KEY,RADAR_GROUP));}
     static void setSelectedGroup(Context c,String group){c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(GROUP_KEY,normalizeGroup(group)).apply();}
     static final String FILTER_KEY="scan_filter_json";
-    static ScoutRules.ScanFilter parseFilter(String raw)throws JSONException{
-        JSONObject o=new JSONObject(raw);double lots=o.getDouble("minLots");
-        if(!Double.isFinite(lots)||lots<0||lots>500000||lots!=Math.rint(lots))throw new IllegalArgumentException("invalid minimum lots");
-        return new ScoutRules.ScanFilter(o.getBoolean("absolute"),o.getDouble("minPct"),o.getDouble("maxPct"),(int)lots,o.getDouble("minPrice"),o.optDouble("maxPrice",0),o.optDouble("minAmplitude",0));
+    static ScoutRules.PoolFilter parseRules(JSONArray arr)throws JSONException{
+        ArrayList<ScoutRules.PoolRule> rules=new ArrayList<>();
+        for(int i=0;i<arr.length();i++){JSONObject o=arr.getJSONObject(i);double lots=o.getDouble("volumeMin");if(lots!=Math.rint(lots)||lots<0||lots>500000)throw new IllegalArgumentException("invalid lots");
+            rules.add(new ScoutRules.PoolRule(o.getString("name"),o.getBoolean("enabled"),o.getDouble("priceMin"),o.getDouble("priceMax"),(int)lots,o.getBoolean("amplitudeEnabled"),o.getDouble("amplitudeMin"),o.getDouble("changeMin"),o.getDouble("changeMax")));}
+        return new ScoutRules.PoolFilter(rules);
     }
-    static ScoutRules.ScanFilter selectedFilter(Context c){
-        try{String raw=c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).getString(FILTER_KEY,"");return raw.isEmpty()?ScoutRules.ScanFilter.defaults():parseFilter(raw);}catch(Exception ignored){return ScoutRules.ScanFilter.defaults();}
+    static JSONArray ruleJson(ScoutRules.PoolFilter f)throws JSONException{
+        JSONArray a=new JSONArray();for(ScoutRules.PoolRule r:f.rules)a.put(new JSONObject().put("name",r.name).put("enabled",r.enabled).put("priceMin",r.minPrice).put("priceMax",r.maxPrice).put("volumeMin",r.minLots).put("amplitudeEnabled",r.amplitudeEnabled).put("amplitudeMin",r.minAmp).put("changeMin",r.minPct).put("changeMax",r.maxPct));return a;
     }
-    static JSONObject filterJson(ScoutRules.ScanFilter f)throws JSONException{
-        return new JSONObject().put("absolute",f.absolute).put("minPct",f.minPct).put("maxPct",f.maxPct).put("minLots",f.minLots).put("minPrice",f.minPrice).put("maxPrice",f.maxPrice).put("minAmplitude",f.minAmplitude);
+    static JSONObject defaultsConfig()throws JSONException{JSONArray rules=ruleJson(ScoutRules.PoolFilter.defaults());return new JSONObject().put("name","共用").put("rules",rules).put("presets",new JSONArray().put(new JSONObject().put("name","共用").put("rules",rules)));}
+    static JSONObject normalizedConfig(String raw)throws JSONException{
+        if(raw.isEmpty())return defaultsConfig();JSONObject o=new JSONObject(raw);
+        if(o.has("rules")){JSONArray rules=ruleJson(parseRules(o.getJSONArray("rules")));JSONArray presets=o.optJSONArray("presets"),checked=new JSONArray();HashSet<String> names=new HashSet<>();
+            if(presets!=null){if(presets.length()>32)throw new IllegalArgumentException("too many presets");for(int i=0;i<presets.length();i++){JSONObject p=presets.getJSONObject(i);String name=p.getString("name").trim();if(name.isEmpty()||!names.add(name))throw new IllegalArgumentException("invalid preset");checked.put(new JSONObject().put("name",name).put("rules",ruleJson(parseRules(p.getJSONArray("rules")))));}}
+            return new JSONObject().put("name",o.optString("name","共用")).put("rules",rules).put("presets",checked);}
+        // R7.4.1 migration: preserve actual saved values; absolute range becomes two signed groups.
+        double min=o.getDouble("minPct"),max=o.getDouble("maxPct"),price=o.getDouble("minPrice"),cap=o.optDouble("maxPrice",0),amp=o.optDouble("minAmplitude",0);int lots=o.getInt("minLots");if(cap==0)cap=1000000;
+        ArrayList<ScoutRules.PoolRule> r=new ArrayList<>();
+        if(o.getBoolean("absolute")){r.add(new ScoutRules.PoolRule("多方",true,price,cap,lots,amp>0,amp,min,max));r.add(new ScoutRules.PoolRule("空方",true,price,cap,lots,amp>0,amp,-max,-min));}
+        else r.add(new ScoutRules.PoolRule("共用",true,price,cap,lots,amp>0,amp,min,max));
+        // Legacy zero meant a time-dependent minimum; preserve current effective value on migration.
+        if(lots==0){int effective=Math.max(1000,ScoutRules.minimum(minute(now())));ArrayList<ScoutRules.PoolRule> fixed=new ArrayList<>();for(ScoutRules.PoolRule a:r)fixed.add(new ScoutRules.PoolRule(a.name,a.enabled,a.minPrice,a.maxPrice,effective,a.amplitudeEnabled,a.minAmp,a.minPct,a.maxPct));r=fixed;}
+        JSONArray migrated=ruleJson(new ScoutRules.PoolFilter(r));JSONObject base=defaultsConfig();base.getJSONArray("presets").put(new JSONObject().put("name","原自訂").put("rules",migrated));return base.put("name","原自訂").put("rules",migrated);
     }
-    static String selectedFilterJson(Context c){try{return filterJson(selectedFilter(c)).toString();}catch(JSONException e){return "{}";}}
-    static boolean saveFilter(Context c,String raw){
-        try{
-            ScoutRules.ScanFilter next=parseFilter(raw);
-            return c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(FILTER_KEY,filterJson(next).toString()).commit();
-        }catch(Exception invalid){return false;}
-    }
-    private String reject(Quote q,long cut){return scanFilter.reject(q.price,q.ref,q.lots,minute(cut),ScoutRules.ScanFilter.amplitudePct(q.price,q.ref,q.high,q.low));}
+    static JSONObject selectedConfig(Context c){try{SharedPreferences pref=c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE);String raw=pref.getString(FILTER_KEY,"");JSONObject cfg=normalizedConfig(raw);if(!raw.isEmpty()&&!new JSONObject(raw).has("rules"))pref.edit().putString(FILTER_KEY,cfg.toString()).commit();return cfg;}catch(Exception ignored){try{return defaultsConfig();}catch(Exception impossible){throw new IllegalStateException(impossible);}}}
+    static ScoutRules.PoolFilter selectedFilter(Context c){try{return parseRules(selectedConfig(c).getJSONArray("rules"));}catch(Exception ignored){return ScoutRules.PoolFilter.defaults();}}
+    static JSONObject filterJson(ScoutRules.PoolFilter f)throws JSONException{return new JSONObject().put("rules",ruleJson(f));}
+    static String selectedFilterJson(Context c){return selectedConfig(c).toString();}
+    static boolean saveFilter(Context c,String raw){try{JSONObject next=normalizedConfig(raw);return c.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit().putString(FILTER_KEY,next.toString()).commit();}catch(Exception invalid){return false;}}
+    private double amplitude(Quote q){return ScoutRules.ScanFilter.amplitudePct(q.price,q.ref,q.high,q.low);}
+    private String reject(Quote q,long cut){return scanFilter.reject(q.price,q.ref,q.lots,minute(cut),amplitude(q));}
+    private int threshold(Quote q,long cut){return scanFilter.threshold(q.price,q.ref,q.lots,minute(cut),amplitude(q));}
     private boolean filterCurrent(){return scanFilter.same(selectedFilter(context));}
     private JSONObject filterEvidence(Quote q,long cut)throws JSONException{
-        JSONObject r=filterJson(scanFilter).put("effective_min_lots",scanFilter.threshold(minute(cut))).put("checked_ts",cut)
+        JSONObject r=filterJson(scanFilter).put("effective_min_lots",threshold(q,cut)).put("checked_ts",cut).put("quote_source",q.quoteSource)
             .put("quote_ts",q.observed).put("lots",q.lots);
-        finite(r,"price",q.price);finite(r,"previous_close",q.ref);finite(r,"change_pct",ScoutRules.ScanFilter.changePct(q.price,q.ref));finite(r,"day_high",q.high);finite(r,"day_low",q.low);finite(r,"amplitude_pct",ScoutRules.ScanFilter.amplitudePct(q.price,q.ref,q.high,q.low));
+        JSONArray hits=new JSONArray();double pct=ScoutRules.ScanFilter.changePct(q.price,q.ref);for(ScoutRules.PoolRule rule:scanFilter.rules)if(rule.enabled&&Double.isFinite(pct)&&rule.reject(q.price,pct,q.lots,amplitude(q)).isEmpty())hits.put(rule.name);r.put("matched_rules",hits);
+        finite(r,"price",q.price);finite(r,"previous_close",q.ref);finite(r,"change_pct",ScoutRules.ScanFilter.changePct(q.price,q.ref));finite(r,"day_high",q.high);finite(r,"day_low",q.low);finite(r,"amplitude_pct",amplitude(q));
         return r;
     }
     private String scopedKey(String key){return RADAR_GROUP.equals(watchGroup)?key:watchGroup+":"+key;}
@@ -81,7 +95,7 @@ final class ScoutPatrol implements AutoCloseable {
     private static boolean session(long t){return dt(t).getDayOfWeek().getValue()<=5&&ScoutRules.minimum(minute(t))>0;}
     private static class Member{String code,name,market,sector="未分類";Member(String c,String n,String m){code=c;name=n;market=m;}}
     private static class BookSide{final long total;final JSONArray levels;BookSide(long t,JSONArray l){total=t;levels=l;}}
-    private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref,high=Double.NaN,low=Double.NaN;Long bid,ask;BookSide bids,asks;boolean exactSeconds;String error="";}
+    private static class Quote{Member member;String symbol,url;long observed,received,lots;double price,ref,high=Double.NaN,low=Double.NaN;Long bid,ask;BookSide bids,asks;boolean exactSeconds;String error="",quoteSource="Yahoo";}
     private static class Check{Quote quote;String reason="";int level,dir,dom;boolean room,analysed,stockReady,turnSaved;long confirmed,cut,turnTime;JSONObject original,metrics,turnMetrics,turnOriginal;JSONArray turns=new JSONArray();}
     ScoutPatrol(Context c,Listener l){context=c.getApplicationContext();listener=l;watchGroup=selectedGroup(context);scanFilter=selectedFilter(context);}
     boolean drained(){return controller.isTerminated()&&pool.isTerminated()&&domPool.isTerminated();}
@@ -215,16 +229,46 @@ final class ScoutPatrol implements AutoCloseable {
             while(true){if(Thread.currentThread().isInterrupted()||!session(now())||SystemClock.elapsedRealtime()-startedMs>15000)throw new InterruptedIOException("HTTP deadline");n=in.read(buf);if(n<0)break;out.write(buf,0,n);if(out.size()>2000000)throw new IOException("HTML過大");}
         }return out.toByteArray();
     }
+    private static String exchange(Member m){String market=m.market.toUpperCase(Locale.ROOT);return market.contains("TPEX")||market.contains("OTC")?"otc":market.contains("TWSE")||market.contains("TSE")?"tse":"";}
+    private static String symbol(Member m){return m.code+("otc".equals(exchange(m))?".TWO":".TW");}
+    // Reuse DaFuGui official MIS batch request convention for the screening layer.
+    // Check actual date, time, identity, price and cumulative lots; no cached/stale quote substitutes.
+    private static Map<String,Quote> misBatch(List<Member> members)throws Exception{
+        HashMap<String,Member> expected=new HashMap<>();ArrayList<String> channels=new ArrayList<>();
+        for(Member m:members){String ex=exchange(m);if(ex.isEmpty())continue;expected.put(ex+"_"+m.code,m);channels.add(ex+"_"+m.code+".tw");}
+        if(channels.isEmpty())return Collections.emptyMap();
+        String url="https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch="+URLEncoder.encode(String.join("|",channels),"UTF-8")+"&json=1&delay=0&lang=zh_tw&_="+System.currentTimeMillis();
+        HttpURLConnection cn=(HttpURLConnection)new URL(url).openConnection();
+        try{
+            cn.setInstanceFollowRedirects(false);cn.setConnectTimeout(4500);cn.setReadTimeout(5000);cn.setRequestProperty("User-Agent","Mozilla/5.0");cn.setRequestProperty("Referer","https://mis.twse.com.tw/stock/index.jsp");cn.setRequestProperty("Accept","application/json");cn.setRequestProperty("Cache-Control","no-cache");
+            long started=SystemClock.elapsedRealtime();int http=cn.getResponseCode();if(http!=200)throw new IOException("MIS HTTP "+http);
+            JSONObject root=new JSONObject(new String(readBounded(cn,started),java.nio.charset.StandardCharsets.UTF_8));long received=now();
+            if(!"0000".equals(root.optString("rtcode")))throw new IOException("MIS 狀態碼 "+root.optString("rtcode"));
+            JSONArray rows=root.getJSONArray("msgArray");HashMap<String,Quote> out=new HashMap<>();HashSet<String> seen=new HashSet<>();
+            for(int i=0;i<rows.length();i++){JSONObject o=rows.optJSONObject(i);if(o==null)continue;String ex=o.optString("ex"),code=o.optString("c"),key=ex+"_"+code;Member m=expected.get(key);if(m==null)continue;
+                if(!seen.add(key)){out.remove(code);continue;}
+                try{
+                    ScoutRules.MisScreen r=ScoutRules.misScreen(exchange(m),m.code,ex,code,o.optString("ch"),o.optString("d"),o.optString("t"),o.optLong("tlong",0),o.optString("z"),o.optString("y"),o.optString("v"),o.optString("h"),o.optString("l"),received);
+                    if(r==null)continue;
+                    Quote q=new Quote();q.member=m;q.symbol=symbol(m);q.url="https://tw.stock.yahoo.com/quote/"+q.symbol;q.quoteSource="MIS";q.price=r.price;q.ref=r.ref;q.lots=r.lots;q.observed=r.observed;q.received=received;q.exactSeconds=true;q.high=r.high;q.low=r.low;out.put(code,q);
+                }catch(Exception invalid){/* Missing or inconsistent row remains pending; Yahoo retry below. */}
+            }return out;
+        }finally{cn.disconnect();}
+    }
     private static Quote quote(Member m)throws Exception{
         if(!session(now())||Thread.currentThread().isInterrupted())throw new IOException("OFF_SESSION");
-        String first=m.market.toUpperCase(Locale.ROOT).contains("TPEX")||m.market.toUpperCase(Locale.ROOT).contains("OTC")?"TWO":"TW";
-        Exception last=null;for(String suffix:new String[]{first,first.equals("TW")?"TWO":"TW"}){
-            if(!session(now())||Thread.currentThread().isInterrupted())throw new InterruptedIOException("OFF_SESSION_OR_CANCELLED");
-            String sym=m.code+"."+suffix,url="https://tw.stock.yahoo.com/quote/"+sym;HttpURLConnection cn=null;long startedMs=SystemClock.elapsedRealtime();
-            try{cn=(HttpURLConnection)new URL(url).openConnection();cn.setConnectTimeout(4500);cn.setReadTimeout(6000);cn.setRequestProperty("User-Agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");cn.setRequestProperty("Accept","text/html,application/xhtml+xml");cn.setRequestProperty("Accept-Language","zh-TW,zh;q=0.9");
-                int code=cn.getResponseCode();if(code==429)throw new IOException("Yahoo 429");if(code!=200||!"tw.stock.yahoo.com".equals(cn.getURL().getHost())||!cn.getURL().getPath().matches("/quote/"+Pattern.quote(sym)+"/?"))throw new IOException("HTTP "+code+"／代號路徑不符");
-                return parse(m,sym,url,new String(readBounded(cn,startedMs),java.nio.charset.StandardCharsets.UTF_8),now());
-            }catch(Exception e){last=e;if(shortError(e).contains("429"))break;}finally{if(cn!=null)cn.disconnect();}
+        String first="otc".equals(exchange(m))?"TWO":"TW";
+        // DaFuGui R9.4.4 yahoofeed.cpp bare-code route with strict same-host redirect validation.
+        Exception last=null;for(String route:new String[]{m.code,m.code+"."+first,m.code+"."+(first.equals("TW")?"TWO":"TW")}){
+            if(!session(now())||Thread.currentThread().isInterrupted())throw new IOException("OFF_SESSION_OR_CANCELLED");
+            String url="https://tw.stock.yahoo.com/quote/"+route;HttpURLConnection cn=null;long startedMs=SystemClock.elapsedRealtime();
+            try{cn=(HttpURLConnection)new URL(url).openConnection();cn.setConnectTimeout(4500);cn.setReadTimeout(6000);cn.setRequestProperty("User-Agent","Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");cn.setRequestProperty("Accept","text/html,application/xhtml+xml");cn.setRequestProperty("Accept-Language","zh-TW,zh;q=0.9,en;q=0.5");cn.setRequestProperty("Referer","https://tw.stock.yahoo.com/");cn.setRequestProperty("Cache-Control","no-cache");cn.setUseCaches(false);
+                int http=cn.getResponseCode();if(http==429)throw new IOException("Yahoo 429");URL end=cn.getURL();if(http!=200||!"https".equals(end.getProtocol())||!"tw.stock.yahoo.com".equals(end.getHost())||!end.getPath().matches("/quote/"+m.code+"(?:\\.TW|\\.TWO)?/?"))throw new IOException("Yahoo HTTP "+http+"／代號路徑不符");
+                String html=new String(readBounded(cn,startedMs),java.nio.charset.StandardCharsets.UTF_8);Matcher market=Pattern.compile("(?is)<title\\b[^>]*>(.*?)</title>").matcher(html);if(!market.find())throw new IOException("Yahoo 標題缺漏");
+                Matcher ticker=Pattern.compile("(^|[^0-9A-Z])"+m.code+"\\.(TW|TWO)(?![0-9A-Z])",Pattern.CASE_INSENSITIVE).matcher(decode(market.group(1)));if(!ticker.find())throw new IOException("Yahoo 股票市場待核");String suffix=ticker.group(2).toUpperCase(Locale.ROOT);
+                if(!exchange(m).isEmpty()&&!suffix.equals(first))throw new IOException("Yahoo SQL市場不符");
+                String sym=m.code+"."+suffix;return parse(m,sym,"https://tw.stock.yahoo.com/quote/"+sym,html,now());
+            }catch(Exception e){last=e;if(shortError(e).contains("429")||shortError(e).contains("報價時間差")||shortError(e).contains("行情日期"))break;}finally{if(cn!=null)cn.disconnect();}
         }throw last==null?new IOException("Yahoo 無報價"):last;
     }
 
@@ -346,7 +390,7 @@ final class ScoutPatrol implements AutoCloseable {
     private final java.util.concurrent.ConcurrentHashMap<String,HistoryActivity.Feed> marketCache=new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.ConcurrentHashMap<String,ScoutRules.RoundLease> broadSymbols=new java.util.concurrent.ConcurrentHashMap<>();
     private synchronized boolean promote(Quote q,String route,long seedId,long seedPivotTs,double angle,String source,ScoutRules.RoundLease lease){
-        if(!roundValid(lease)||!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)||!reject(q,now()).isEmpty()||attacks.containsKey(q.symbol)||attacks.size()>=8)return false;
+        if(!roundValid(lease)||!ScoutRules.turnObservationFresh(now(),q.observed,watermark,q.exactSeconds)||!reject(q,now()).isEmpty()||attacks.containsKey(q.symbol)||attacks.size()>=8)return false;
         Attack a=new Attack(q,route,seedId,seedPivotTs,angle,source);try{JSONObject seed=bookEvidence(q).put("stage","SEED").put("quote_price",q.price).put("cumulative_lots",q.lots);a.samples.put(seed);a.previousBook=q;persistAttack(a,"ATTACK_SAMPLE",seed);}catch(Exception ex){Log.e("DayTradeScout","Cannot freeze seed evidence",ex);return false;}if(!roundValid(lease))return false;attacks.put(q.symbol,a);scoutCounts.merge(a.member.code,1,Integer::sum);activeChanged();return true;
     }
     private static String pendingStatus(String reason){
@@ -435,7 +479,7 @@ final class ScoutPatrol implements AutoCloseable {
         if(n<3){a.lastWait=movement==0&&n>1?"PRICE_STALLED":"WAIT_THREE_VERIFIED_TRADES";return;}
         int d=ScoutRules.priceDirection(a.prices.get(n-2),a.prices.get(n-1));
         if(d==0||ScoutRules.priceDirection(a.prices.get(n-3),a.prices.get(n-2))!=d){a.lastWait=d==0?"PRICE_STALLED":"WAIT_TWO_SAME_DIRECTION_MOVES";return;}
-        int threshold=scanFilter.threshold(minute(cut));if(q.lots<threshold||room(q,d)<2){a.lastWait=q.lots<threshold?"WAIT_MINIMUM_VOLUME":"WAIT_ROOM";return;}
+        int threshold=threshold(q,cut);if(q.lots<threshold||room(q,d)<2){a.lastWait=q.lots<threshold?"WAIT_MINIMUM_VOLUME":"WAIT_ROOM";return;}
         a.lastWait="WAIT_COMPLETED_1M_STRUCTURE";activeChanged();HistoryActivity.Feed stock;try{stock=minuteFeed(q,a.source,now()+15);}catch(FeedFailure ex){a.lastWait="PC_VERIFY_WAIT";JSONObject failed=new JSONObject().put("stage","PC_VERIFY_WAIT").put("reason",ex.getMessage()).put("diagnostic",ex.diagnostic);a.samples.put(failed);persistAttack(a,"ATTACK_SAMPLE",failed);return;}
         cut=now();if(!attackCurrent(a,cut)||!ScoutRules.tradeMatchReason(cut,q.observed,q.received,q.exactSeconds,tr.ts,priorBook.received,watermark).isEmpty())return;
         JSONArray sb=HistoryActivity.bands(HistoryActivity.slice(stock.bars,day(cut),stock.received,60));
@@ -664,15 +708,15 @@ final class ScoutPatrol implements AutoCloseable {
     }
     private Check analyse(Quote q,HistoryActivity.Feed market,long roundDeadline,String source,ScoutRules.RoundLease lease)throws Exception{
         requireRound(lease);
-        Check x=new Check();x.quote=q;int threshold=scanFilter.threshold(minute(now()));if(threshold<0){x.reason="OFF_SESSION";return x;}
+        Check x=new Check();x.quote=q;int threshold=threshold(q,now());if(threshold<0){x.reason="OFF_SESSION";return x;}
         if(q.bid!=null&&q.ask!=null)x.dom=ScoutRules.domLevel(q.bid,q.ask);
-        if(!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)){x.reason="QUOTE_STALE_OR_BEFORE_WATERMARK";return x;}
+        if(!ScoutRules.turnObservationFresh(now(),q.observed,watermark,q.exactSeconds)){x.reason="QUOTE_STALE_OR_BEFORE_WATERMARK";return x;}
         String exclusion=reject(q,now());if(!exclusion.isEmpty()){x.reason=exclusion;return x;}
         x.room=Math.max(room(q,1),room(q,-1))>=2;
         if(!x.room){x.reason="NO_ROOM";return x;}
         if(now()>roundDeadline){x.reason="ROUND_TIMEOUT";return x;}
         HistoryActivity.Feed stock=minuteFeed(q,source,roundDeadline);
-        requireRound(lease);long cut=now();String d=day(cut);if(!session(cut)||!day(q.observed).equals(d)||!ScoutRules.turnQuoteFresh(cut,q.observed,watermark)){x.reason="QUOTE_STALE_AFTER_FETCH";return x;}
+        requireRound(lease);long cut=now();String d=day(cut);if(!session(cut)||!day(q.observed).equals(d)||!ScoutRules.turnObservationFresh(cut,q.observed,watermark,q.exactSeconds)){x.reason="QUOTE_STALE_AFTER_FETCH";return x;}
         JSONArray raw=HistoryActivity.slice(stock.bars,d,stock.received,60),sb=HistoryActivity.bands(raw),mb=market==null?new JSONArray():HistoryActivity.slice(market.bars,d,market.received,300);
         TreeMap<Long,JSONObject> s=map(sb),m=map(mb);
         if(s.isEmpty()){x.reason="個股1分K缺資料";return x;}
@@ -806,34 +850,50 @@ final class ScoutPatrol implements AutoCloseable {
             }finally{db.endTransaction();}
         }
     }
+    private String waitingRow(Member m,String why)throws JSONException{return new JSONObject().put("code",m.code).put("symbol",symbol(m)).put("name",m.name).put("sector",m.sector).put("status","報價待核｜"+why).put("waiting",true).toString();}
+    private String quoteRow(Quote q,String why)throws JSONException{
+        JSONObject row=new JSONObject().put("code",q.member.code).put("symbol",q.symbol).put("name",q.member.name).put("sector",q.member.sector).put("status",why).put("lots",q.lots).put("quote_source",q.quoteSource);
+        finite(row,"price",q.price);finite(row,"change_pct",ScoutRules.ScanFilter.changePct(q.price,q.ref));finite(row,"amplitude_pct",amplitude(q));return row.toString();
+    }
     private void round(ScoutRules.RoundLease lease)throws Exception{
         requireRound(lease);
         long began=now(),deadline=began+105;final String source=selectedSource(context);roundSource=source;total=valid=qualified=roomCount=analysed=unknown=domCount=domConfirmed=stockReady=0;turnCount.set(0);marketText="加權待核\n櫃買待核";
         ArrayList<Member> members=members();total=members.size();final int memberCount=total;handler.post(()->{if(!closed&&!lease.cancelled)listener.groupCount(memberCount);});if(members.isEmpty())throw new IOException(watchGroup+"群組無資料｜請在大富貴同步");loadCounts();JSONArray audit=new JSONArray();
         members.removeIf(member->{for(Attack a:attacks.values())if(a.member.code.equals(member.code)){try{audit.put(new JSONObject().put("symbol",a.symbol).put("stock_name",a.member.name).put("reason",a.eventId>0?"ATTACK_CONFIRMED":"ATTACK_PENDING").put("last_wait",a.lastWait));}catch(JSONException ignored){}return true;}return false;});HashMap<String,HistoryActivity.Feed> markets=new HashMap<>();
-        ArrayList<Callable<Quote>> tasks=new ArrayList<>();for(Member m:members)tasks.add(()->{try{requireRound(lease);if(broadSymbols.putIfAbsent(m.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");try{for(Attack a:attacks.values())if(a.member.code.equals(m.code))throw new IOException("ATTACK_ACTIVE");return quote(m);}finally{broadSymbols.remove(m.code,lease);}}catch(Exception e){Quote q=new Quote();q.member=m;q.error=shortError(e);return q;}});
-        List<Future<Quote>> quotes=pool.invokeAll(tasks,Math.max(1,Math.min(55,deadline-now())),TimeUnit.SECONDS);ArrayList<Quote> candidates=new ArrayList<>();requireRound(lease);
-        int rejectedCount=0;for(int i=0;i<quotes.size();i++){
-            Future<Quote> f=quotes.get(i);Member member=members.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason","QUOTE_TIMEOUT"));continue;}
-            requireRound(lease);Quote q=f.get();if(!q.error.isEmpty()||!ScoutRules.turnQuoteFresh(now(),q.observed,watermark)){unknown++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason",q.error.isEmpty()?"QUOTE_STALE":q.error));continue;}
+        ArrayList<Callable<Map<String,Quote>>> batches=new ArrayList<>();
+        for(int i=0;i<members.size();i+=30){final List<Member> part=new ArrayList<>(members.subList(i,Math.min(i+30,members.size())));batches.add(()->{try{requireRound(lease);return misBatch(part);}catch(Exception ex){return Collections.emptyMap();}});}
+        Map<String,Quote> screened=new HashMap<>();
+        for(Future<Map<String,Quote>> f:pool.invokeAll(batches,15,TimeUnit.SECONDS))if(!f.isCancelled())screened.putAll(f.get());
+        requireRound(lease);
+        ArrayList<Callable<Quote>> tasks=new ArrayList<>();
+        for(Member m:members)tasks.add(()->{try{requireRound(lease);Quote q=screened.get(m.code);
+            if(q!=null&&(!"FILTER_AMPLITUDE_UNKNOWN".equals(reject(q,now()))))return q;
+            return quote(m);
+        }catch(Exception e){Quote q=screened.get(m.code);if(q!=null)return q;q=new Quote();q.member=m;q.symbol=symbol(m);q.error=shortError(e);return q;}});
+        List<Future<Quote>> quotes=pool.invokeAll(tasks,Math.max(1,Math.min(35,deadline-now())),TimeUnit.SECONDS);
+        ArrayList<Quote> candidates=new ArrayList<>();ArrayList<String> screeningRows=new ArrayList<>(),waitingRows=new ArrayList<>();requireRound(lease);
+        int rejectedCount=0,filterUnknown=0,missingQuotes=0;
+        for(int i=0;i<quotes.size();i++){
+            Future<Quote> f=quotes.get(i);Member member=members.get(i);requireRound(lease);
+            Quote q=f.isCancelled()?screened.get(member.code):f.get();String reason=q==null?"QUOTE_TIMEOUT":!q.error.isEmpty()?q.error:!ScoutRules.screenQuoteFresh(now(),q.observed)?"QUOTE_STALE":"";
+            if(!reason.isEmpty()){unknown++;missingQuotes++;audit.put(new JSONObject().put("symbol",member.code).put("stock_name",member.name).put("reason",reason));waitingRows.add(waitingRow(member,reason));continue;}
             long filterCut=now();String exclusion=reject(q,filterCut);
-            if("FILTER_QUOTE_INVALID".equals(exclusion)||"FILTER_AMPLITUDE_UNKNOWN".equals(exclusion)){unknown++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));continue;}
+            // Valid quote does not imply its amplitude is available or that it matches a rule.
             valid++;
+            if("FILTER_QUOTE_INVALID".equals(exclusion)||"FILTER_AMPLITUDE_UNKNOWN".equals(exclusion)){unknown++;filterUnknown++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));waitingRows.add(quoteRow(q,"振幅待核"));continue;}
             if(!exclusion.isEmpty()){rejectedCount++;audit.put(new JSONObject().put("symbol",q.symbol).put("stock_name",q.member.name).put("lots",q.lots).put("reason",exclusion).put("scan_filter",filterEvidence(q,filterCut)));continue;}
-            qualified++;
-            int dom=q.bid==null||q.ask==null?0:ScoutRules.domLevel(q.bid,q.ask);
-            if(dom>0){domCount++;}
-            if(!attacks.containsKey(q.symbol))candidates.add(q);
+            qualified++;screeningRows.add(quoteRow(q,"符合｜等待拐點精查"));if(!attacks.containsKey(q.symbol))candidates.add(q);
         }
-        final int validCount=valid,eligibleCount=qualified;
-        handler.post(()->{if(!closed&&!lease.cancelled&&filterCurrent())listener.filterCounts(validCount,eligibleCount);});
-        publish(lease,"行情 "+valid+"/"+total+"｜符合 "+qualified+"｜進入精查",valid>0);
-        HashSet<String> indexes=new HashSet<>();for(Quote q:candidates)indexes.add(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII");for(Attack a:attacks.values())indexes.add(a.symbol.endsWith(".TWO")?"^TWOII":"^TWII");
+        final int validCount=valid,eligibleCount=qualified,failCount=rejectedCount,waitCount=missingQuotes+filterUnknown,activeCount=total-members.size();
+        final ArrayList<String> firstRows=new ArrayList<>(screeningRows);if(eligibleCount==0&&waitCount>0)firstRows.addAll(waitingRows);
+        handler.post(()->{if(!closed&&!lease.cancelled&&filterCurrent()){listener.filterCounts(validCount,eligibleCount,failCount,waitCount,activeCount);listener.tracking(firstRows);}});
+        publish(lease,"行情 "+valid+"/"+total+"｜符合 "+qualified+"｜待核 "+waitCount+"｜進入精查",valid>0);
+        HashSet<String> indexes=new HashSet<>();indexes.add("^TWII");indexes.add("^TWOII");for(Quote q:candidates)indexes.add(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII");for(Attack a:attacks.values())indexes.add(a.symbol.endsWith(".TWO")?"^TWOII":"^TWII");
         ArrayList<String> ix=new ArrayList<>(indexes);java.util.concurrent.ConcurrentHashMap<String,String> marketErrors=new java.util.concurrent.ConcurrentHashMap<>();ArrayList<Callable<HistoryActivity.Feed>> idxTasks=new ArrayList<>();for(String sym:ix)idxTasks.add(()->{try{requireRound(lease);return HistoryActivity.fetch(sym,"5m");}catch(Exception e){marketErrors.put(sym,shortError(e));return null;}});
         List<Future<HistoryActivity.Feed>> idx=pool.invokeAll(idxTasks,Math.max(1,Math.min(20,deadline-now())),TimeUnit.SECONDS);
         requireRound(lease);for(int i=0;i<idx.size();i++)if(!idx.get(i).isCancelled()){HistoryActivity.Feed f=idx.get(i).get();if(f!=null){markets.put(ix.get(i),f);marketCache.put(ix.get(i),f);JSONArray a=HistoryActivity.slice(f.bars,day(now()),f.received,300);double ref=HistoryActivity.previous(f.bars,day(now()));if(a.length()>0&&Double.isFinite(ref)&&ref>0){JSONObject lastBar=a.optJSONObject(a.length()-1);String s=String.format(Locale.TAIWAN,"%+.2f%%",(close(lastBar)/ref-1)*100);if(a.length()>1){double prev=close(a.optJSONObject(a.length()-2));if(prev>0)s+=String.format(Locale.TAIWAN,"｜5分%+.2f%%",(close(lastBar)/prev-1)*100);}double amount=lastBar.optDouble("market_amount_yi",Double.NaN);if(Double.isFinite(amount))s+=String.format(Locale.TAIWAN,"｜%.1f億",amount);s+=" "+clock(time(lastBar)+300).substring(0,5);marketText=marketText.replace(ix.get(i).equals("^TWII")?"加權待核":"櫃買待核",(ix.get(i).equals("^TWII")?"加權 ":"櫃買 ")+s);}}}
         for(int i=0;i<idx.size();i++)if(idx.get(i).isCancelled())marketErrors.put(ix.get(i),"MIS_TIMEOUT");
-        ArrayList<Callable<Check>> jobs=new ArrayList<>();for(Quote q:candidates)jobs.add(()->{boolean owned=false;try{requireRound(lease);if(broadSymbols.putIfAbsent(q.member.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");owned=true;if(attacks.containsKey(q.symbol))throw new IOException("ATTACK_ACTIVE");return analyse(q,markets.get(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII"),deadline,source,lease);}catch(Exception e){Check x=new Check();x.quote=q;x.reason="精查待核 "+shortError(e);if(e instanceof FeedFailure)x.metrics=((FeedFailure)e).diagnostic;return x;}finally{if(owned)broadSymbols.remove(q.member.code,lease);}});
+        ArrayList<Callable<Check>> jobs=new ArrayList<>();for(Quote q:candidates)jobs.add(()->{boolean owned=false;try{requireRound(lease);if(broadSymbols.putIfAbsent(q.member.code,lease)!=null)throw new IOException("OLDER_WORKER_DRAINING");owned=true;if(attacks.containsKey(q.symbol))throw new IOException("ATTACK_ACTIVE");Quote live="Yahoo".equals(q.quoteSource)?q:quote(q.member);if(!live.symbol.equals(q.symbol))throw new IOException("精查市場不符");if(!reject(live,now()).isEmpty()){Check x=new Check();x.quote=q;x.reason="精查重新篩選："+reject(live,now());return x;}return analyse(live,markets.get(q.symbol.endsWith(".TWO")?"^TWOII":"^TWII"),deadline,source,lease);}catch(Exception e){Check x=new Check();x.quote=q;x.reason="精查待核 "+shortError(e);if(e instanceof FeedFailure)x.metrics=((FeedFailure)e).diagnostic;return x;}finally{if(owned)broadSymbols.remove(q.member.code,lease);}});
         List<Future<Check>> results=pool.invokeAll(jobs,Math.max(1,deadline-now()),TimeUnit.SECONDS);
         requireRound(lease);for(int i=0;i<results.size();i++){
             Future<Check> f=results.get(i);if(f.isCancelled()){unknown++;audit.put(new JSONObject().put("symbol",candidates.get(i).symbol).put("stock_name",candidates.get(i).member.name).put("reason","ANALYSIS_TIMEOUT").put("filter_pass",true).put("lots",candidates.get(i).lots).put("scan_filter",filterEvidence(candidates.get(i),now())));continue;}
@@ -847,7 +907,7 @@ final class ScoutPatrol implements AutoCloseable {
         int[] ac=attackCounts(now());domConfirmed=ac[1];HashSet<String> oscillations=new HashSet<>(),conflicts=new HashSet<>();JSONObject marketContextErrors=new JSONObject();
         for(int i=0;i<audit.length();i++){JSONObject row=audit.getJSONObject(i),metrics=row.optJSONObject("metrics");if(metrics!=null&&metrics.has("market_context_fresh")&&!metrics.optBoolean("market_context_fresh"))marketContextErrors.put(row.optString("symbol"),metrics.optString("market_context_reason","UNKNOWN"));JSONArray ts=row.optJSONArray("turns");if(ts!=null)for(int j=0;j<ts.length();j++){JSONObject turn=ts.optJSONObject(j);if(turn==null)continue;String group=turn.optString("conflict_group_id");if(group.isEmpty())continue;if("CONFLICT".equals(turn.optString("observation_state")))conflicts.add(group);else if("OSCILLATION".equals(turn.optString("observation_state")))oscillations.add(group);}}
         activeChanged();
-        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("watchlist_group",watchGroup).put("total",total).put("valid",valid).put("qualified",qualified).put("filter_rejected",rejectedCount).put("scan_filter",filterJson(scanFilter)).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("attack_pending",ac[0]).put("attack_confirmed",ac[1]).put("oscillation_groups",oscillations.size()).put("conflict_groups",conflicts.size()).put("unknown",unknown).put("failure_counts",failures).put("market_errors",new JSONObject(marketErrors)).put("market_context_errors",marketContextErrors).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
+        try(SQLiteDatabase db=history()){ContentValues v=new ContentValues();v.put("started_ts",began);v.put("finished_ts",now());v.put("payload",new JSONObject().put("watchlist_group",watchGroup).put("total",total).put("valid",valid).put("qualified",qualified).put("filter_rejected",rejectedCount).put("filter_unknown",filterUnknown).put("quote_missing",missingQuotes).put("scan_filter",filterJson(scanFilter)).put("room",roomCount).put("analysed",analysed).put("stock_ready",stockReady).put("volume_source",source).put("turn_count",turnCount.get()).put("attack_pending",ac[0]).put("attack_confirmed",ac[1]).put("oscillation_groups",oscillations.size()).put("conflict_groups",conflicts.size()).put("unknown",unknown).put("failure_counts",failures).put("market_errors",new JSONObject(marketErrors)).put("market_context_errors",marketContextErrors).put("decisions",audit).toString());db.insertOrThrow("patrol_audit",null,v);}
         // Presentation only: reuse completed audit, no additional network or SQL.
         final ArrayList<String> trackingRows=new ArrayList<>();
         for(int i=0;i<audit.length();i++){
@@ -856,12 +916,13 @@ final class ScoutPatrol implements AutoCloseable {
             if(code.isEmpty())continue;
             JSONObject turn=row.optJSONObject("turn");
             JSONObject view=new JSONObject().put("code",code).put("symbol",symbol).put("name",row.optString("stock_name")).put("sector",sectorByCode.getOrDefault(code,"未分類")).put("status",row.optString("reason")).put("lots",row.opt("lots")==null?JSONObject.NULL:row.opt("lots"));
-            JSONObject fv=row.optJSONObject("scan_filter");if(fv!=null){view.put("price",fv.opt("price")).put("change_pct",fv.opt("change_pct"));}
+            JSONObject fv=row.optJSONObject("scan_filter");if(fv!=null){view.put("price",fv.opt("price")).put("change_pct",fv.opt("change_pct")).put("amplitude_pct",fv.opt("amplitude_pct")).put("quote_source",fv.opt("quote_source"));}
             if(turn!=null){view.put("angle",turn.opt("stock_angle")==null?JSONObject.NULL:turn.opt("stock_angle"));view.put("shape",turn.optString("turn_shape"));}
             trackingRows.add(view.toString());
         }
-        handler.post(()->{if(!closed)listener.tracking(trackingRows);});
-        publish(lease,valid==0?"本輪無有效報價｜非無標的":qualified==0?"本輪符合 0 檔":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜動態偵察獨立運作":"本輪完成｜ATTACK "+attacks.size()+"檔",valid>0);
+        if(eligibleCount==0&&waitCount>0)trackingRows.addAll(waitingRows);
+        handler.post(()->{if(!closed&&!lease.cancelled&&filterCurrent())listener.tracking(trackingRows);});
+        publish(lease,valid==0?"報價待核 "+waitCount+" 檔｜尚未完成篩選":qualified==0&&waitCount>0?"符合0｜仍有 "+waitCount+" 檔待核":qualified==0?"本輪符合 0 檔":unknown>0?"部分完成｜待核不等於無標的":analysed==0&&qualified>0?"資料待成熟｜動態偵察獨立運作":"本輪完成｜ATTACK "+attacks.size()+"檔",valid>0);
     }
     @Override public void close(){closed=true;ScoutRules.RoundLease lease=activeRound;if(lease!=null)lease.cancel();activeRound=null;++roundGeneration;Thread worker=roundWorker;if(worker!=null)worker.interrupt();handler.removeCallbacksAndMessages(null);controller.shutdownNow();pool.shutdownNow();domPool.shutdownNow();attacks.clear();marketCache.clear();}
 }

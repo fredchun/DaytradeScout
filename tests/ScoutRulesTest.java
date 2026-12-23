@@ -125,6 +125,36 @@ public class ScoutRulesTest {
   c(radar.reject(102,100,3000,550,1).equals("FILTER_AMPLITUDE"));
   c(ScoutRules.ScanFilter.amplitudePct(102,100,105,100)==5);
   c(Double.isNaN(ScoutRules.ScanFilter.amplitudePct(106,100,105,100)));
-  System.out.println("Scout R7.4 scan filter and evidence audit tests passed");
+  // DaFuGui pool: inclusive bounds, signed change, per-rule amplitude switch, union of enabled groups.
+  ScoutRules.PoolFilter common=ScoutRules.PoolFilter.defaults();
+  c(common.reject(100,100,5000,600,4).isEmpty());
+  c(common.reject(600,600,5000,600,4).isEmpty());
+  c(common.reject(601,600,5000,600,4).equals("FILTER_PRICE"));
+  c(common.reject(100,100,4999,600,4).equals("FILTER_VOLUME"));
+  c(common.reject(100,100,5000,600,Double.NaN).equals("FILTER_AMPLITUDE_UNKNOWN"));
+  ScoutRules.PoolRule longs=new ScoutRules.PoolRule("多",true,100,600,2000,true,1.5,.5,7.5);
+  ScoutRules.PoolRule shorts=new ScoutRules.PoolRule("空",true,100,500,2000,false,1.5,-7.5,-.5);
+  ScoutRules.PoolRule off=new ScoutRules.PoolRule("關",false,0,1000,0,false,0,-10,10);
+  ScoutRules.PoolFilter multi=new ScoutRules.PoolFilter(java.util.Arrays.asList(longs,shorts,off));
+  c(multi.reject(102,100,2000,600,1.5).isEmpty());
+  c(multi.reject(98+10,110,2000,600,Double.NaN).isEmpty());
+  c(multi.reject(102,100,2000,600,Double.NaN).equals("FILTER_AMPLITUDE_UNKNOWN"));
+  c(!multi.reject(100,100,2000,600,5).isEmpty());
+  c(!multi.reject(102,100,1999,600,5).isEmpty());
+  c(multi.threshold(102,100,2000,600,1.5)==2000);
+  c(new ScoutRules.PoolFilter(java.util.Arrays.asList(off)).reject(102,100,2000,600,5).equals("FILTER_DISABLED"));
+  c(ScoutRules.screenQuoteFresh(200,140));c(!ScoutRules.screenQuoteFresh(201,80));
+  c(ScoutRules.turnObservationFresh(200,180,195,false));c(!ScoutRules.turnObservationFresh(200,180,195,true));
+  c(!ScoutRules.turnObservationFresh(200,120,195,false));
+  // Screening and minute interval cannot relax the new trade watermark.
+  c(!ScoutRules.tradeMatchReason(200,180,199,false,190,185,195).isEmpty());
+  // Synthetic schema fixture, not a recorded live MIS response.
+  long misAt=java.time.LocalDateTime.parse("2026-12-23T12:05:50").atZone(java.time.ZoneId.of("Asia/Taipei")).toEpochSecond();
+  ScoutRules.MisScreen ms=ScoutRules.misScreen("tse","6285","tse","6285","6285.tw","20261223","12:05:50",misAt*1000,"289","279.5","49105","291","268",misAt+3);
+  c(ms!=null&&ms.lots==49105&&ms.price==289&&ScoutRules.ScanFilter.amplitudePct(ms.price,ms.ref,ms.high,ms.low)>4);
+  c(ScoutRules.misScreen("tse","6285","otc","6285","6285.tw","20261223","12:05:50",misAt*1000,"289","279.5","49105","291","268",misAt+3)==null);
+  c(ScoutRules.misScreen("tse","6285","tse","6285","6285.tw","20261223","12:05:50",misAt*1000,"289","279.5","49105","291","268",misAt+121)==null);
+  c(ScoutRules.misScreen("tse","6285","tse","6285","6285.tw","20261223","12:05:50",misAt*1000,"-","279.5","49105","291","268",misAt+3)==null);
+  System.out.println("Scout R7.4.2 DaFuGui AND/OR, quote freshness and evidence audit tests passed");
  }
 }
