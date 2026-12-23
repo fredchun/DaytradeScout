@@ -90,6 +90,28 @@ public class ScoutRulesTest {
   c(ScoutRules.contextReason(374,100,300).equals("OK"));c(ScoutRules.contextReason(521,100,300).equals("NODE_STALE"));c(ScoutRules.contextReason(100,101,300).equals("FUTURE_NODE"));c(ScoutRules.contextReason(100,0,300).equals("NO_COMPLETED_NODE"));
   c(!ScoutRules.newAlert(374,350,100,1));c(ScoutRules.contextFresh(374,100,300));
   c(ScoutRules.oppositeAdjacent(100,160,-68,50));c(!ScoutRules.oppositeAdjacent(100,100,-68,50));c(!ScoutRules.oppositeAdjacent(100,220,-68,50));
-  System.out.println("Scout R7.3 evidence audit tests passed");
+  // Scan filters: correct units, both directions, inclusive bounds and time-of-day override.
+  ScoutRules.ScanFilter defaults=ScoutRules.ScanFilter.defaults();
+  c(defaults.threshold(540)==1000&&defaults.threshold(545)==3000&&defaults.threshold(810)==-1);
+  c(defaults.reject(20,20,999,540).equals("FILTER_VOLUME"));
+  c(defaults.reject(20,20,1000,540).isEmpty());
+  c(defaults.reject(20,20,1000,545).equals("FILTER_VOLUME"));
+  ScoutRules.ScanFilter both=new ScoutRules.ScanFilter(true,2,8,2000,20);
+  c(both.reject(102,100,2000,550).isEmpty());
+  c(both.reject(98,100,2000,550).isEmpty());
+  c(both.reject(108,100,2000,550).isEmpty());
+  c(both.reject(101,100,2000,550).equals("FILTER_CHANGE"));
+  c(both.reject(109,100,2000,550).equals("FILTER_CHANGE"));
+  c(both.reject(19.9,20,2000,550).equals("FILTER_PRICE"));
+  c(both.reject(102,100,1999,540).equals("FILTER_VOLUME"));
+  c(both.reject(102,100,2000,810).equals("OFF_SESSION"));
+  c(both.reject(102,0,2000,550).equals("FILTER_QUOTE_INVALID"));
+  ScoutRules.ScanFilter signed=new ScoutRules.ScanFilter(false,-8,-2,1000,0);
+  c(signed.reject(98,100,1000,550).isEmpty());
+  c(signed.reject(102,100,1000,550).equals("FILTER_CHANGE"));
+  c(!signed.same(both)&&signed.same(new ScoutRules.ScanFilter(false,-8,-2,1000,0)));
+  boolean invalid=false;try{new ScoutRules.ScanFilter(true,-2,8,2000,20);}catch(IllegalArgumentException expected){invalid=true;}c(invalid);
+  invalid=false;try{new ScoutRules.ScanFilter(false,5,-5,2000,20);}catch(IllegalArgumentException expected){invalid=true;}c(invalid);
+  System.out.println("Scout R7.4 scan filter and evidence audit tests passed");
  }
 }
