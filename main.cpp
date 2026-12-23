@@ -56,6 +56,22 @@ public:
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([group]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(group);if(ctx.isValid())ctx.callMethod<void>("setScoutWatchGroup",val.object<jstring>());return {};});
 #endif
     }
+    Q_INVOKABLE QString scanFilterJson() const {
+#ifdef Q_OS_ANDROID
+        auto ctx=QNativeInterface::QAndroidApplication::context();
+        if(ctx.isValid()){auto value=ctx.callObjectMethod<jstring>("scoutFilterJson");if(value.isValid())return value.toString();}
+#endif
+        return QStringLiteral("{}");
+    }
+    Q_INVOKABLE bool setScanFilterJson(const QString &json){
+#ifdef Q_OS_ANDROID
+        auto ctx=QNativeInterface::QAndroidApplication::context();
+        auto value=QJniObject::fromString(json);
+        if(ctx.isValid())return ctx.callMethod<jboolean>("setScoutFiltersJson",value.object<jstring>());
+#endif
+        Q_UNUSED(json);
+        return false;
+    }
     Q_INVOKABLE void setSource(const QString &source){
 #ifdef Q_OS_ANDROID
         QNativeInterface::QAndroidApplication::runOnAndroidMainThread([source]()->QVariant{auto ctx=QNativeInterface::QAndroidApplication::context();auto val=QJniObject::fromString(source);if(ctx.isValid())ctx.callMethod<void>("setScoutSource",val.object<jstring>());return {};});
