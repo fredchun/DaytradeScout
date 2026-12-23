@@ -133,7 +133,7 @@ final class FloatingWindow {
         card.addView(noticeText("確認 "+dateText(e.confirmed,"HH:mm:ss")+"  "+String.format(Locale.TAIWAN,"$%.2f",e.price),20,0xffffe3aa));
         card.addView(noticeText("成交 "+dateText(e.priceTs,"HH:mm:ss")+(e.source!=null&&!e.source.isEmpty()?"｜K線 "+e.source:"")+"｜#"+e.id,14,0xffffe3aa));
         String route="TURN".equals(e.route)?"拐點":"DOM_WATCH".equals(e.route)?"五檔觀察":"攻擊";
-        card.addView(noticeText(route+"｜3筆成交・2次同向・1分K確認",15,Color.WHITE));
+        card.addView(noticeText(route+"｜雙拐點・五檔2倍・價差核驗\n3筆成交・2次同向・1分K確認",15,Color.WHITE));
         LinearLayout actions=new LinearLayout(context);actions.setOrientation(LinearLayout.HORIZONTAL);
         String[] labels={"縮小","關閉","偵察機"};
         for(int n=0;n<labels.length;n++){

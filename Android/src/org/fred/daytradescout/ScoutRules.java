@@ -16,8 +16,8 @@ package org.fred.daytradescout;
  * R7：TURN只記錄，ATTACK經新成交與價格結構核驗才提示；五檔不投方向票。不覆寫R6歷史、不自動下單。
  */
 final class ScoutRules {
-    static final String VERSION="MSOV-R7-direction-audit";
-    static final String SCHEDULER_REVISION="R7.3-evidence-audit";
+    static final String VERSION="MSOV-R7.4-dual-pivot";
+    static final String SCHEDULER_REVISION="R7.4-dual-pivot";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
@@ -140,10 +140,46 @@ final class ScoutRules {
         if(marketLevel>=3&&m1>=2.5&&m3>=4&&va>=2.5&&rs>=.5)return 2;
         return 0;
     }
+    // A twofold book imbalance is an observation gate, never a direction vote.
+    // Keep the existing absolute liquidity floors; a missing/empty side is not executable.
     static int domLevel(long bid,long ask){
-        if(bid<0||ask<0||bid+ask<500||Math.abs(bid-ask)<300)return 0;
-        long small=Math.min(bid,ask),large=Math.max(bid,ask);
-        double ratio=small==0?Double.POSITIVE_INFINITY:(double)large/small;
-        return ratio>9?3:ratio>4?2:0;
+        if(bid<=0||ask<=0||bid+ask<500||Math.abs(bid-ask)<300)return 0;
+        double ratio=(double)Math.max(bid,ask)/Math.min(bid,ask);
+        return ratio>9?3:ratio>=2?2:0;
+    }
+    static final long PIVOT_MIN_GAP_SEC=120,PIVOT_MAX_GAP_SEC=1800,PIVOT_FRESH_SEC=120;
+    static final double MIN_LOCAL_ROOM_PP=2;
+    static final class Pivot {
+        final long ts,confirmed; final double price,angle,atr,incoming,outgoing; final int dir;
+        Pivot(long ts,double price,double angle,double atr,double incoming,double outgoing){
+            this.ts=ts;this.confirmed=ts+60;this.price=price;this.angle=angle;this.atr=atr;
+            this.incoming=incoming;this.outgoing=outgoing;dir=outgoing>0?1:-1;
+        }
+    }
+    // ts is the close time of the extremum bar. The next completed bar confirms it.
+    static Pivot reversal(long ts,double before,double at,double after,double atr){
+        double u=at-before,v=after-at,angle=stockTurn(u,v,atr);
+        if(ts<=0||!Double.isFinite(at)||at<=0||!Double.isFinite(angle)||u*v>=0)return null;
+        return new Pivot(ts,at,angle,atr,u,v);
+    }
+    static double localRoom(Pivot prior,int dir,double entry,double ref){
+        if(prior==null||Math.abs(dir)!=1||!Double.isFinite(entry)||entry<=0||!Double.isFinite(ref)||ref<=0)return Double.NaN;
+        return dir*(prior.price-entry)/ref*100;
+    }
+    // No price target is extrapolated from the exchange limit. Previous opposite extremum
+    // is the first historical reference level; the current entry is the adverse executable side.
+    static String waveGate(Pivot prior,Pivot current,long now,int dir,long bid,long ask,double entry,double ref){
+        if(domLevel(bid,ask)==0)return "WAIT_BOOK_2X";
+        if(prior==null||current==null)return "WAIT_DUAL_PIVOT";
+        if(!fresh(now,current.confirmed,PIVOT_FRESH_SEC)||prior.confirmed>current.ts)return "WAIT_PIVOT_FRESH";
+        long elapsed=current.ts-prior.ts;
+        if(elapsed<PIVOT_MIN_GAP_SEC||elapsed>PIVOT_MAX_GAP_SEC)return "WAIT_PIVOT_TIME";
+        if(current.dir!=dir||prior.dir!=-dir)return "WAIT_PIVOT_DIRECTION";
+        double incomingWave=dir*(prior.price-current.price);
+        if(!Double.isFinite(incomingWave)||incomingWave<=0)return "WAIT_PIVOT_DIRECTION";
+        if(Math.abs(current.outgoing)<incomingWave/(elapsed/60.0))return "WAIT_WAVE_SPEED";
+        double room=localRoom(prior,dir,entry,ref);
+        if(!Double.isFinite(room)||room<MIN_LOCAL_ROOM_PP)return "WAIT_LOCAL_ROOM";
+        return "";
     }
 }
