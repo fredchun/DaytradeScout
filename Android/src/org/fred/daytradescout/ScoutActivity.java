@@ -59,6 +59,12 @@ public class ScoutActivity extends QtActivity {
     public boolean scoutAutoObservation(){return DfgObservation.automatic(this);}
     public void setScoutAutoObservation(boolean enabled){DfgObservation.setAutomatic(this,enabled);}
     public void openScoutObservation(String symbol){DfgObservation.launch(this,symbol,false,-1,0);}
+    public String scoutFilterJson(){return ScoutPatrol.selectedFilterJson(this);}
+    public boolean setScoutFiltersJson(String json){
+        if(!ScoutPatrol.saveFilter(this,json))return false;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(ScoutService::changeFilters);
+        return true;
+    }
     public void setScoutSource(String source){ScoutPatrol.setSelectedSource(this,source);}
     public void setScoutWatchGroup(String group){
         String next=ScoutPatrol.normalizeGroup(group);
