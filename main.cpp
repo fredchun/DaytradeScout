@@ -59,7 +59,7 @@ public:
     Q_INVOKABLE QString scanFilterJson() const {
 #ifdef Q_OS_ANDROID
         auto ctx=QNativeInterface::QAndroidApplication::context();
-        if(ctx.isValid()){auto value=ctx.callObjectMethod<jstring>("scoutFilterJson");if(value.isValid())return value.toString();}
+        if(ctx.isValid()){auto value=ctx.callMethod<jstring>("scoutFilterJson");if(value.isValid())return value.toString();}
 #endif
         return QStringLiteral("{}");
     }
