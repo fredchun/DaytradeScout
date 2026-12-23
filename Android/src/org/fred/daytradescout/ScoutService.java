@@ -14,10 +14,11 @@ public class ScoutService extends Service {
     public static String dashboardJson(){return dashboard;}
     static void setDashboardJson(String json){dashboard=json;}
     static boolean dashboardVisible(){return dashboardVisible;}
-    static void changeWatchGroup(){if(instance!=null)instance.switchWatchGroup();}
-    private void switchWatchGroup(){
+    static void changeWatchGroup(){if(instance!=null)instance.restartPatrol("切換追蹤來源");}
+    static void changeFilters(){if(instance!=null)instance.restartPatrol("套用標的過濾");}
+    private void restartPatrol(String reason){
         if(patrol!=null){patrol.close();draining=patrol;patrol=null;}
-        if(overlay!=null)overlay.resetWatchGroup();
+        if(overlay!=null)overlay.resetWatchGroup(reason);
         switchHandler.removeCallbacksAndMessages(null);
         switchHandler.post(resumePatrol);
     }
@@ -74,6 +75,7 @@ public class ScoutService extends Service {
     private void startPatrol(){
         if(patrol==null){patrol=new ScoutPatrol(this,new ScoutPatrol.Listener(){
                 @Override public void groupCount(int count){if(overlay!=null)overlay.setGroupCount(count);}
+                @Override public void filterCounts(int valid,int eligible){if(overlay!=null)overlay.setFilterCounts(valid,eligible);}
                 @Override public void update(String summary,String market,String status,ScoutStatus.Snapshot snapshot){if(overlay!=null)overlay.setPatrol(summary,market,status,snapshot);}
                 @Override public void active(java.util.Set<Long> ids){if(overlay!=null)overlay.setActive(ids);}
                 @Override public void tracking(java.util.List<String> rows){if(overlay!=null)overlay.setTracking(rows);}
