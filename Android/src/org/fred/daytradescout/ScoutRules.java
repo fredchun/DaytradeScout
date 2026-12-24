@@ -17,7 +17,7 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7.4-dual-pivot";
-    static final String SCHEDULER_REVISION="R7.4.3-adaptive-workers";
+    static final String SCHEDULER_REVISION="R7.4.4-adaptive-workers";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
