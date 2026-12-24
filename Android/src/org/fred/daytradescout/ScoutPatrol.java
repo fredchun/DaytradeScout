@@ -38,10 +38,12 @@ final class ScoutPatrol implements AutoCloseable {
     private void applyWorkers(ThreadPoolExecutor executor,ScoutRules.AdaptiveWorkers tuner){
         resizeWorkers(executor,tuner.size());
     }
-    private void saveWorkers(){
-        // Only store an accepted configuration, never a trial size. Device-private preferences.
-        context.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE).edit()
-            .putInt(adaptiveKey+"_scan",scanTuner.proven()).putInt(adaptiveKey+"_attack",attackTuner.proven()).apply();
+    private synchronized void saveWorkers(){
+        // Only persist changed accepted values; do not perform disk writes for each sample.
+        SharedPreferences prefs=context.getSharedPreferences(SOURCE_PREF,Context.MODE_PRIVATE);
+        int scan=scanTuner.proven(),attack=attackTuner.proven();
+        if(prefs.getInt(adaptiveKey+"_scan",4)!=scan||prefs.getInt(adaptiveKey+"_attack",4)!=attack)
+            prefs.edit().putInt(adaptiveKey+"_scan",scan).putInt(adaptiveKey+"_attack",attack).apply();
     }
     private static final class AttackProbe {
         boolean quoteValid;
@@ -142,13 +144,23 @@ final class ScoutPatrol implements AutoCloseable {
         if(closed)return;handler.postDelayed(this,120000);
         if(!session(now())){if(activeRound!=null)cancelRound(activeRound,"OFF_SESSION");listener.update(watchGroup+" —｜達量 —｜新拐點 —",marketText,"非交易時段｜巡邏停止",null);return;}
         if(activeRound!=null){listener.update("巡邏待核",marketText,activeRound.cancelled?"逾時取消｜等待舊工作退出":"上輪未結束｜不重疊巡邏",null);return;}
-        final ScoutRules.RoundLease lease=new ScoutRules.RoundLease(++roundGeneration,SystemClock.elapsedRealtime());
+        final long leaseStartedMs=SystemClock.elapsedRealtime();
+        final ScoutRules.RoundLease lease=new ScoutRules.RoundLease(++roundGeneration,leaseStartedMs);
         activeRound=lease;listener.update("讀取"+watchGroup+"｜120秒巡邏",marketText,"正在查詢｜不等於零訊號",null);
         final Runnable watchdog=()->cancelRound(lease,"巡邏逾時110秒｜取消舊工作");
         handler.postDelayed(watchdog,ScoutRules.ROUND_WATCHDOG_MS);
         try{controller.submit(()->{
             roundWorker=Thread.currentThread();
-            try{requireRound(lease);applyWorkers(pool,scanTuner);round(lease);}catch(Exception e){if(roundValid(lease))publish(lease,"巡邏待核："+shortError(e),false);}
+            try{requireRound(lease);applyWorkers(pool,scanTuner);round(lease);}
+            catch(Exception e){
+                // A watchdog-cancelled or failed round must not disappear from the tuning evidence.
+                if(!closed&&session(now())&&filterCurrent()&&
+                   (roundValid(lease)||SystemClock.elapsedRealtime()-leaseStartedMs>=105000)){
+                    scanTuner.observe(scanTuner.epoch(),Math.max(1,total),105000,0);
+                    saveWorkers();Log.w("ScoutPerf","SCAN_FAILED "+shortError(e)+" "+scanTuner.summary());
+                }
+                if(roundValid(lease))publish(lease,"巡邏待核："+shortError(e),false);
+            }
             finally{roundWorker=null;handler.post(()->{handler.removeCallbacks(watchdog);if(activeRound==lease){lease.cancel();activeRound=null;}});}
         });}catch(RejectedExecutionException ex){handler.removeCallbacks(watchdog);lease.cancel();activeRound=null;if(!closed)listener.update("巡邏待核",marketText,"工作未啟動",null);}
     }};
@@ -457,8 +469,8 @@ final class ScoutPatrol implements AutoCloseable {
     }
     private final Runnable attackTick=new Runnable(){public void run(){
         if(closed)return;handler.postDelayed(this,15000);long t=now();
-        applyWorkers(domPool,attackTuner);
-        final int attackEpoch=attackTuner.epoch();
+        final int attackEpoch;
+        synchronized(attackTuner){applyWorkers(domPool,attackTuner);attackEpoch=attackTuner.epoch();}
         int dueCount=0;
         for(Attack a:attacks.values())if(session(t)&&ScoutRules.attackAlive(t,a.entered,a.lastProgress,a.eventId>0)&&
             !a.running&&!broadSymbols.containsKey(a.member.code)&&t-a.lastCheck>=15)dueCount++;
@@ -479,12 +491,14 @@ final class ScoutPatrol implements AutoCloseable {
                 try{attackSample(a,probe);}catch(Exception e){probe.quoteValid=false;a.lastWait="DATA_WAIT "+shortError(e);try{JSONObject failed=new JSONObject().put("stage","DATA_WAIT").put("reason",a.lastWait);a.samples.put(failed);persistAttack(a,"ATTACK_SAMPLE",failed);}catch(Exception ignored){Log.e("DayTradeScout","ATTACK diagnostic save failed",ignored);}}
                 finally{
                     long elapsed=SystemClock.elapsedRealtime()-queuedAt;
-                    if(eligible&&!closed&&!Thread.currentThread().isInterrupted()&&session(now())&&filterCurrent()){
-                        attackTuner.observe(attackEpoch,attackLoad,Math.max(1,elapsed),probe.quoteValid?1:0);
-                        saveWorkers();
-                        Log.i("ScoutPerf","ATTACK source="+a.source+" load="+attackLoad+" queue_ms="+(startedAt-queuedAt)+" total_ms="+elapsed+" interval_ms="+interval+" quote_age_sec="+probe.quoteAgeSec+" quote_valid="+probe.quoteValid+" "+attackTuner.summary());
-                    }
-                    a.running=false;activeChanged();
+                    try{
+                        if(eligible&&!closed&&!Thread.currentThread().isInterrupted()&&session(now())&&filterCurrent()){
+                            attackTuner.observe(attackEpoch,attackLoad,Math.max(1,elapsed),probe.quoteValid?1:0);
+                            saveWorkers();
+                            Log.i("ScoutPerf","ATTACK source="+a.source+" load="+attackLoad+" queue_ms="+(startedAt-queuedAt)+" total_ms="+elapsed+" interval_ms="+interval+" quote_age_sec="+probe.quoteAgeSec+" quote_valid="+probe.quoteValid+" "+attackTuner.summary());
+                        }
+                    }catch(RuntimeException e){Log.w("ScoutPerf","ATTACK timing unavailable",e);}
+                    finally{a.running=false;activeChanged();}
                 }
             });
         }
