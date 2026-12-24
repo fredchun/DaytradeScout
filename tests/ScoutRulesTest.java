@@ -159,7 +159,7 @@ public class ScoutRulesTest {
   ScoutRules.AdaptiveWorkers tuning=new ScoutRules.AdaptiveWorkers(4,8);
   for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,100,1);
   c(tuning.size()==6&&tuning.proven()==4);
-  int old=tuning.epoch()-1;tuning.observe(old,20,1,1);c(tuning.size()==6);
+  int previousEpoch=tuning.epoch()-1;tuning.observe(previousEpoch,20,1,1);c(tuning.size()==6);
   for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,75,1);
   c(tuning.size()==6&&tuning.proven()==6);
   for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,75,1);
