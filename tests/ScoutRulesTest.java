@@ -180,6 +180,6 @@ public class ScoutRulesTest {
   for(int i=0;i<10;i++)coverage.observe(coverage.epoch(),8,100,1);
   for(int i=0;i<10;i++)coverage.observe(coverage.epoch(),8,50,.90);
   c(coverage.size()==4&&coverage.proven()==4);
-  System.out.println("Scout R7.4.3 existing rules and adaptive worker tests passed");
+  System.out.println("Scout R7.4.4 existing rules and adaptive worker tests passed");
  }
 }
