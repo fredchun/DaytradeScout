@@ -17,10 +17,65 @@ package org.fred.daytradescout;
  */
 final class ScoutRules {
     static final String VERSION="MSOV-R7.4-dual-pivot";
-    static final String SCHEDULER_REVISION="R7.4.2-pool-rules";
+    static final String SCHEDULER_REVISION="R7.4.3-adaptive-workers";
     static final long ATTACK_TTL_SEC=180,CONFIRMED_PROGRESS_SEC=45;
     static final long TURN_QUOTE_MAX_SEC=120,STOCK_BAR_MAX_SEC=120,MARKET_BAR_MAX_SEC=420,ATTACK_TRADE_MAX_SEC=30;
     static final long ROUND_WATCHDOG_MS=110000;
+    /**
+     * Conservative, bounded online tuning; never controls signal validity.
+     * Each trial uses ten natural busy observations, no synthetic market requests.
+     * Cost is normalized by work by the caller (scan), or end-to-end sample time (attack).
+     * Only comparable load, non-degraded coverage, mean and tail improvement can retain a trial.
+     */
+    static final class AdaptiveWorkers {
+        private static final int WINDOW=10;
+        private final int max;
+        private int workers,proven,epoch=1,n,bad,cooldown;
+        private double sumCost,sumLoad,sumCoverage,baseCost,baseLoad,baseCoverage,baseP95;
+        private final double[] costs=new double[WINDOW];
+        private boolean trial;
+        private String decision="BASELINE";
+        AdaptiveWorkers(int saved,int max){
+            this.max=max;workers=proven=(saved>=4&&saved<=max&&saved%2==0)?saved:4;
+        }
+        synchronized int size(){return workers;}
+        synchronized int proven(){return proven;}
+        synchronized int epoch(){return epoch;}
+        synchronized String status(){return decision;}
+        synchronized String summary(){return "workers="+workers+" proven="+proven+" observations="+n+" state="+decision;}
+        private void clear(){n=0;sumCost=sumLoad=sumCoverage=0;}
+        private void change(int next,String why){
+            workers=next;epoch++;bad=0;clear();decision=why;
+        }
+        synchronized void observe(int observedEpoch,int load,double cost,double coverage){
+            if(observedEpoch!=epoch||load<=0||!Double.isFinite(cost)||cost<=0||
+               !Double.isFinite(coverage)||coverage<0||coverage>1)return;
+            // Fail-safe even with little work; do not confuse an empty scan with failure.
+            if(coverage<.70){
+                if(++bad>=3&&workers>4){proven=4;trial=false;cooldown=30;change(4,"BACKOFF_DATA");return;}
+            }else bad=0;
+            // Small or nearly idle jobs are not evidence that additional threads help.
+            if(load<4)return;
+            costs[n++]=cost;sumCost+=cost;sumLoad+=load;sumCoverage+=coverage;
+            if(n<WINDOW)return;
+            double mean=sumCost/n,work=sumLoad/n,valid=sumCoverage/n;
+            double[] sorted=costs.clone();java.util.Arrays.sort(sorted);double p95=sorted[WINDOW-1];
+            clear();
+            if(trial){
+                boolean comparable=work>=baseLoad*.70&&work<=baseLoad*1.40;
+                boolean better=comparable&&valid>=.85&&valid>=baseCoverage-.02&&
+                    mean<=baseCost*.90&&p95<=baseP95*1.10;
+                if(better){proven=workers;trial=false;decision="ACCEPTED";cooldown=0;}
+                else{trial=false;cooldown=30;change(proven,comparable?"ROLLBACK":"LOAD_CHANGED");}
+                return;
+            }
+            if(cooldown>0){cooldown=Math.max(0,cooldown-WINDOW);decision="COOLDOWN";return;}
+            if(workers<max&&work>workers&&valid>=.85){
+                baseCost=mean;baseLoad=work;baseCoverage=valid;baseP95=p95;
+                trial=true;change(workers+2,"TRIAL");
+            }else decision="HOLD";
+        }
+    }
     static boolean fresh(long now,long evidence,long age){return evidence>0&&now>=evidence&&age>=0&&now-evidence<=age;}
     static boolean turnQuoteFresh(long cut,long observed,long watermark){return observed>watermark&&fresh(cut,observed,TURN_QUOTE_MAX_SEC);}
     static boolean attackFresh(long cut,long observed,long received,long trade,long watermark){return observed>watermark&&trade>watermark&&observed<=received&&fresh(cut,observed,ATTACK_TRADE_MAX_SEC)&&fresh(cut,trade,ATTACK_TRADE_MAX_SEC)&&fresh(cut,received,25)&&Math.abs(trade-observed)<=ATTACK_TRADE_MAX_SEC;}
