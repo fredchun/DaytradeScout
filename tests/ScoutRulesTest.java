@@ -155,6 +155,31 @@ public class ScoutRulesTest {
   c(ScoutRules.misScreen("tse","6285","otc","6285","6285.tw","20261223","12:05:50",misAt*1000,"289","279.5","49105","291","268",misAt+3)==null);
   c(ScoutRules.misScreen("tse","6285","tse","6285","6285.tw","20261223","12:05:50",misAt*1000,"289","279.5","49105","291","268",misAt+121)==null);
   c(ScoutRules.misScreen("tse","6285","tse","6285","6285.tw","20261223","12:05:50",misAt*1000,"-","279.5","49105","291","268",misAt+3)==null);
-  System.out.println("Scout R7.4.2 DaFuGui AND/OR, quote freshness and evidence audit tests passed");
+  // Deterministic controller tests; not a market/network benchmark.
+  ScoutRules.AdaptiveWorkers tuning=new ScoutRules.AdaptiveWorkers(4,8);
+  for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,100,1);
+  c(tuning.size()==6&&tuning.proven()==4);
+  int old=tuning.epoch()-1;tuning.observe(old,20,1,1);c(tuning.size()==6);
+  for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,75,1);
+  c(tuning.size()==6&&tuning.proven()==6);
+  for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,75,1);
+  c(tuning.size()==8&&tuning.proven()==6);
+  for(int i=0;i<10;i++)tuning.observe(tuning.epoch(),20,90,1);
+  c(tuning.size()==6&&tuning.proven()==6);
+  for(int i=0;i<3;i++)tuning.observe(tuning.epoch(),20,100,.50);
+  c(tuning.size()==4&&tuning.proven()==4);
+  ScoutRules.AdaptiveWorkers idle=new ScoutRules.AdaptiveWorkers(4,6);
+  for(int i=0;i<30;i++)idle.observe(idle.epoch(),2,100,1);
+  c(idle.size()==4);
+  ScoutRules.AdaptiveWorkers changed=new ScoutRules.AdaptiveWorkers(4,6);
+  for(int i=0;i<10;i++)changed.observe(changed.epoch(),8,100,1);
+  c(changed.size()==6);
+  for(int i=0;i<10;i++)changed.observe(changed.epoch(),20,10,1);
+  c(changed.size()==4&&changed.proven()==4);
+  ScoutRules.AdaptiveWorkers coverage=new ScoutRules.AdaptiveWorkers(4,6);
+  for(int i=0;i<10;i++)coverage.observe(coverage.epoch(),8,100,1);
+  for(int i=0;i<10;i++)coverage.observe(coverage.epoch(),8,50,.90);
+  c(coverage.size()==4&&coverage.proven()==4);
+  System.out.println("Scout R7.4.3 existing rules and adaptive worker tests passed");
  }
 }
