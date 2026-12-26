@@ -819,8 +819,10 @@ final class ScoutPatrol implements AutoCloseable {
             int dir=pair[0]==null?0:pair[0].dir;
             JSONObject wave=waveEvidence(pair,q,dir,executableEntry(q,dir,q.price),cut);
             newestSeed.put("dual_pivot",wave);
-            boolean pass=pair[0]!=null&&pair[0].ts==newestPivot&&"PASS".equals(wave.optString("gate"));
-            newestSeed.put("promoted",pass&&promote(q,"TURN",newestId,newestPivot,newestAngle,source,lease));
+            // R7.4.5: a fresh reversal seeds observation; wave gates remain mandatory at confirmation.
+            newestSeed.put("entry_wave_gate",wave.optString("gate"));
+            boolean promoted=promote(q,"TURN",newestId,newestPivot,newestAngle,source,lease);
+            newestSeed.put("promoted",promoted).put("promotion_status",promoted?"ATTACK_OBSERVATION":"ADMISSION_REJECTED");
         }
         if(market==null||m.isEmpty()){x.reason="大盤5分K待核（個股已獨立檢查）";return x;}
         long mt=m.lastKey(),confirmed=mt+300;x.confirmed=confirmed;
